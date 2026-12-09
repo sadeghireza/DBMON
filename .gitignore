@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local state and secrets
+.env
+*.db
+*.db-wal
+*.db-shm
+backups/
+work/
+logs/
+*.dump
+*.sha256.json
+
+# Node
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Local tool output
+.pgdata/

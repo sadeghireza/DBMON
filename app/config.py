@@ -1,0 +1,49 @@
+"""Application settings, read from environment variables only.
+
+Copy ``.env.example`` to ``.env`` and fill in the values. Secrets belong in
+the environment or a secret manager, never in the repository.
+"""
+
+from __future__ import annotations
+
+import os
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="DBMON_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: str = "sqlite:///./dbmon.db"
+    secret_key: str = ""
+    storage_root: str = "./backups"
+    workdir: str = "./work"
+    log_dir: str = "./logs"
+    command_timeout_seconds: int = 3600
+    min_artifact_bytes: int = 1024
+    pg_sslmode: str | None = None
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    log_level: str = "INFO"
+    ldap_url: str = ""
+    ldap_base_dn: str = ""
+    ldap_group_admin: str = ""
+    ldap_group_operator: str = ""
+    ldap_group_viewer: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+
+
+def get_settings() -> Settings:
+    return Settings()
+
+
+def tool_path_from_env(tool: str, version: str) -> str | None:
+    """Read a version-specific tool path, for example DBMON_PG_DUMP_PATH_16."""
+    suffix = "".join(ch for ch in version if ch.isalnum()).upper()
+    return os.environ.get(f"DBMON_{tool.upper()}_PATH_{suffix}")

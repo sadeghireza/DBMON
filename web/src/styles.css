@@ -1,0 +1,117 @@
+:root {
+  color-scheme: light dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
+  color: #17202a;
+  background: #f5f6f8;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #d7dbe0;
+  padding-bottom: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 2rem 0 0.75rem;
+}
+
+.subtitle {
+  margin: 0;
+  color: #5b6773;
+  flex: 1;
+}
+
+.badge,
+.status {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.badge.ok,
+.status.verified,
+.status.succeeded {
+  background: #d8f3e2;
+  color: #12613a;
+}
+
+.badge.warn,
+.status.failed,
+.status.timed_out {
+  background: #fde3e1;
+  color: #8a221a;
+}
+
+.status.running,
+.status.pending {
+  background: #e4e9f7;
+  color: #2b3f7a;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  border: 1px solid #d7dbe0;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 0.9rem;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid #eceff2;
+  white-space: nowrap;
+}
+
+th {
+  background: #eef1f4;
+  font-weight: 600;
+}
+
+tr:last-child td {
+  border-bottom: none;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+}
+
+.empty {
+  color: #5b6773;
+}
+
+.error {
+  color: #8a221a;
+  background: #fde3e1;
+  padding: 0.6rem 0.8rem;
+  border-radius: 6px;
+}

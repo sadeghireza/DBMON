@@ -1,0 +1,97 @@
+"""SQLModel tables.
+
+The domain objects in ``app.core`` stay independent of SQL. These tables are
+the persistence shape and are converted at the service boundary.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlmodel import Field, SQLModel
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Secret(SQLModel, table=True):
+    """An encrypted credential blob. Never stores clear-text values."""
+
+    __tablename__ = "secrets"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    ciphertext: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Server(SQLModel, table=True):
+    """A registered PostgreSQL or Oracle server."""
+
+    __tablename__ = "servers"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    engine: str
+    version: str
+    host: str
+    port: int
+    database: str
+    credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
+    is_scratch: bool = Field(default=False)
+    enabled: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class BackupJob(SQLModel, table=True):
+    """A scheduled backup with its retention rule and storage target."""
+
+    __tablename__ = "backup_jobs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    server_id: int = Field(foreign_key="servers.id", index=True)
+    schedule_cron: str
+    storage_target: str
+    retention_days: int = Field(default=30, ge=0)
+    retention_copies: int = Field(default=7, ge=1)
+    tags: str = Field(default="")
+    enabled: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class BackupRun(SQLModel, table=True):
+    """One execution of a backup job."""
+
+    __tablename__ = "backup_runs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    job_id: int = Field(foreign_key="backup_jobs.id", index=True)
+    status: str = Field(default="pending", index=True)
+    started_at: datetime = Field(default_factory=utcnow)
+    finished_at: datetime | None = None
+    size_bytes: int | None = None
+    sha256: str | None = None
+    artifact_path: str | None = None
+    manifest_path: str | None = None
+    log_path: str | None = None
+    error: str | None = None
+
+
+class RestoreRequest(SQLModel, table=True):
+    """A restore request with its approval trail."""
+
+    __tablename__ = "restore_requests"
+
+    id: int | None = Field(default=None, primary_key=True)
+    run_id: int = Field(foreign_key="backup_runs.id", index=True)
+    requested_by: str
+    target_server_id: int = Field(foreign_key="servers.id", index=True)
+    reason: str = ""
+    approval_state: str = Field(default="pending", index=True)
+    status: str = Field(default="pending", index=True)
+    approved_by: str | None = None
+    approved_at: datetime | None = None
+    result: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
