@@ -38,6 +38,6 @@ engine adapter checks the scratch flag a second time.
 
 ## Supported versions
 
-Security fixes apply to the current 0.1.x line until a newer line replaces
+Security fixes apply to the current 0.2.x line until a newer line replaces
 it. Database client tools must be installed per supported major version.
 Do not use a `latest` symlink for database tools.

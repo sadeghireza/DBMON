@@ -1,0 +1,22 @@
+[Unit]
+Description=DBMON backup scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dbmon
+Group=dbmon
+WorkingDirectory=/opt/dbmon
+EnvironmentFile=/etc/dbmon/dbmon.env
+ExecStart=/opt/dbmon/.venv/bin/dbmon-scheduler
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dbmon
+
+[Install]
+WantedBy=multi-user.target

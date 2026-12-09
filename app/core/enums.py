@@ -35,10 +35,17 @@ class RunStatus(StrEnum):
     VERIFIED = "verified"
     FAILED = "failed"
     TIMED_OUT = "timed_out"
+    EXPIRED = "expired"
 
 
 TERMINAL_RUN_STATUSES = frozenset(
-    {RunStatus.SUCCEEDED, RunStatus.VERIFIED, RunStatus.FAILED, RunStatus.TIMED_OUT}
+    {
+        RunStatus.SUCCEEDED,
+        RunStatus.VERIFIED,
+        RunStatus.FAILED,
+        RunStatus.TIMED_OUT,
+        RunStatus.EXPIRED,
+    }
 )
 
 

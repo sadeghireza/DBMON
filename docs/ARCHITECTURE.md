@@ -20,7 +20,8 @@ pieces must keep.
 app/
   core/       Pure domain. No web, no SQL, no subprocess.
   adapters/   Database engines and storage targets.
-  services/   Scheduler, backup runner, verifier, restorer, notifier.
+  services/   Scheduler, backup runner, verifier, restorer, notifier,
+              retention, audit and job locks.
   models/     SQLModel tables.
   api/        FastAPI routers.
   cli.py      Command-line entry points.
@@ -113,7 +114,7 @@ the manifest. SFTP and S3 are stubs behind the same interface.
 ## Job lifecycle
 
 ```
-pending -> running -> succeeded -> verified
+pending -> running -> succeeded -> verified -> expired
                    \-> failed
                    \-> timed_out
 verified / succeeded -> failed   (a later verification failed)
@@ -127,6 +128,7 @@ verified / succeeded -> failed   (a later verification failed)
 - `failed`: a command exited non-zero, an adapter refused the work, or a
   health check failed.
 - `timed_out`: the command exceeded `DBMON_COMMAND_TIMEOUT_SECONDS`.
+- `expired`: retention removed the artifact. The run row stays for history.
 
 The run row stores start and finish times, size, SHA-256, artifact path,
 manifest path, log path and a short error. The log file holds progress lines
@@ -134,19 +136,66 @@ but never a password.
 
 ## Retention
 
-`RetentionPolicy` has `keep_days` and `keep_copies`.
+Piece 2 jobs use `BucketRetentionPolicy`: `keep_daily`, `keep_weekly` and
+`keep_monthly`. Each value keeps the newest run in that many buckets. Buckets
+use the job timezone, so a run at 00:30 local time belongs to that local day.
+A value of zero disables the bucket. At least one bucket must be enabled.
 
-`select_for_deletion(runs, policy, now)` returns terminal runs that are older
-than `keep_days` and outside the newest `keep_copies` successful runs. The
-newest successful run is never selected. Running or pending runs are never
-selected. The caller deletes the files first and then the rows.
+`select_for_bucket_deletion(runs, policy)` only looks at successful runs. It
+returns the runs that no daily, weekly or monthly bucket keeps. The piece 1
+`RetentionPolicy` stays available for the older day/copy rule.
+
+The service applies retention after a verified backup and on the
+`dbmon retention apply` command. It never deletes a file that DBMON does not
+own:
+
+- the artifact and manifest must be inside the job storage root;
+- the manifest must name the same artifact and contain a SHA-256 value;
+- a missing, foreign or unreadable manifest stops the deletion;
+- the manifest is deleted first, then the artifact.
+
+A dry run prints the paths and changes nothing. A failed backup never starts
+retention.
+
+## Scheduler daemon
+
+`dbmon-scheduler` is a separate systemd service. It wakes every 30 seconds
+(`DBMON_SCHEDULER_INTERVAL_SECONDS`). On each tick it loads every enabled
+job and computes the latest cron occurrence in the job timezone (default
+`Asia/Tehran`).
+
+State is stored in `job_schedules.last_due_at`. A new job uses its
+`created_at` as the reference, so a time before the job existed does not
+count. If the latest occurrence is newer than the state, DBMON handles it:
+
+- younger than 6 hours (`DBMON_MISSED_RUN_MAX_HOURS`): run once and write a
+  `catch_up` audit row when the run is late;
+- older than 6 hours: write one `missed_run` audit row and skip the run.
+
+Only the latest occurrence is used. A long outage never starts a backlog.
+
+`job_locks` has one row per job id. The scheduler inserts the row before a
+backup and deletes it in a `finally` block. A second process cannot insert
+the same job id, so two runs of one job cannot overlap. A lease timestamp
+allows a new process to take a lock left by a crashed process. The lease is
+the command timeout plus ten minutes.
 
 ## Backup schedule
 
-Jobs use a five-field cron expression in UTC. `is_due` compares the next fire
-time with the current time, using the last run as the reference. The
-scheduler service only selects jobs; a later piece adds the long-running
-process that launches them.
+Jobs use a five-field cron expression in their own timezone. `is_due`
+compares the next fire time with a reference time. `latest_occurrence`
+returns the most recent fire time for catch-up decisions. The scheduler
+daemon uses the state row and the lock table described above.
+
+## Audit and notifications
+
+Every run outcome writes an `audit_events` row with the actor, job, run,
+message and JSON details. Catch-up runs, missed runs, scheduler errors,
+retention actions and failed retention also write audit rows.
+
+The scheduler and the CLI call the notifier interface after every run. The
+only channel in this piece is the log channel. The interface is ready for
+SMTP, webhook, SMS and Telegram modules.
 
 ## Restore safety rules
 
@@ -201,7 +250,11 @@ modules in `app/services` or `app/adapters`, selected by configuration.
 
 ## Roadmap
 
-**Piece 2 — Oracle and off-host copies.**
+**Piece 2 — Scheduler and retention (delivered).**
+Time-zone aware scheduler daemon, database job locks, six-hour catch-up,
+daily/weekly/monthly retention, audit rows and notifier calls.
+
+**Next — Oracle and off-host copies.**
 Data Pump and RMAN backup, verify and restore; SFTP and S3 copy; Oracle
 version discovery through the database.
 

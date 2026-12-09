@@ -65,3 +65,29 @@ class NotifierRegistry:
                 logger.exception("Notification channel %s failed", channel.name)
                 failed.append(channel.name)
         return failed
+
+
+def outcome_event(
+    job_name: str,
+    status: str,
+    *,
+    error: str | None = None,
+    size_bytes: int | None = None,
+) -> NotificationEvent:
+    """Build the event for one finished backup run."""
+    failed = status in {"failed", "timed_out"}
+    return NotificationEvent(
+        kind=f"backup_{status}",
+        subject=f"Backup {job_name}: {status}",
+        body=error or f"Artifact size {size_bytes} bytes.",
+        severity="error" if failed else "info",
+    )
+
+
+__all__ = [
+    "LogNotifier",
+    "NotificationChannel",
+    "NotificationEvent",
+    "NotifierRegistry",
+    "outcome_event",
+]

@@ -1,8 +1,11 @@
 """Persistence models."""
 
 from app.models.tables import (
+    AuditEvent,
     BackupJob,
     BackupRun,
+    JobLock,
+    JobSchedule,
     RestoreRequest,
     Secret,
     Server,
@@ -10,8 +13,11 @@ from app.models.tables import (
 )
 
 __all__ = [
+    "AuditEvent",
     "BackupJob",
     "BackupRun",
+    "JobLock",
+    "JobSchedule",
     "RestoreRequest",
     "Secret",
     "Server",

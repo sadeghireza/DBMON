@@ -29,8 +29,12 @@ def job_to_domain(row: BackupJob) -> BackupJobSpec:
         server_id=row.server_id or 0,
         schedule_cron=row.schedule_cron,
         storage_target=row.storage_target,
+        timezone=row.timezone,
         retention_days=row.retention_days,
         retention_copies=row.retention_copies,
+        keep_daily=row.keep_daily,
+        keep_weekly=row.keep_weekly,
+        keep_monthly=row.keep_monthly,
         tags=tuple(tag.strip() for tag in row.tags.split(",") if tag.strip()),
         enabled=row.enabled,
     )

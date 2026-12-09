@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dbmon"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-hosted database backup manager"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,7 @@ dependencies = [
     "fastapi>=0.115,<1",
     "pydantic-settings>=2.4,<3",
     "sqlmodel>=0.0.22,<0.1",
+    "tzdata>=2024.1",
     "uvicorn>=0.30,<1",
 ]
 
@@ -28,6 +29,7 @@ dev = [
 
 [project.scripts]
 dbmon = "app.cli:main"
+dbmon-scheduler = "app.services.scheduler:main"
 
 [tool.setuptools.packages.find]
 include = ["app*"]

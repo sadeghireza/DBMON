@@ -1,27 +1,25 @@
 """Retention selection.
 
-The function here is pure: it takes run snapshots and returns the runs that
-may be deleted. The calling service deletes the files and rows.
+The functions here are pure: they take run snapshots and return the runs
+that may be deleted. The service layer checks file ownership and deletes.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import datetime, timedelta
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
-from app.core.domain import RetentionPolicy, RunSnapshot
+from app.core.domain import BucketRetentionPolicy, RetentionPolicy, RunSnapshot
 from app.core.enums import RunStatus
 
 KEEP_STATUSES = frozenset({RunStatus.SUCCEEDED, RunStatus.VERIFIED})
+BucketKey = tuple[object, ...]
 
 
-def _newest_successful_ids(
-    runs: Sequence[RunSnapshot], keep_copies: int
-) -> set[int]:
+def _newest_successful_ids(runs: Sequence[RunSnapshot], keep_copies: int) -> set[int]:
     successful = [
-        run
-        for run in runs
-        if run.status in KEEP_STATUSES and run.finished_at is not None
+        run for run in runs if run.status in KEEP_STATUSES and run.finished_at is not None
     ]
     successful.sort(key=lambda run: run.finished_at or datetime.min, reverse=True)
     return {run.run_id for run in successful[:keep_copies]}
@@ -32,7 +30,7 @@ def select_for_deletion(
     policy: RetentionPolicy,
     now: datetime,
 ) -> list[RunSnapshot]:
-    """Return terminal runs that fall outside the retention policy.
+    """Return terminal runs that fall outside the piece 1 retention policy.
 
     Rules:
     - The newest ``keep_copies`` successful runs are always kept.
@@ -56,3 +54,79 @@ def select_for_deletion(
         expired.append(run)
     expired.sort(key=lambda run: run.finished_at or datetime.min)
     return expired
+
+
+def _local_finish(run: RunSnapshot, zone: ZoneInfo) -> datetime:
+    """Return the finish time in the job timezone. A naive value is UTC."""
+    assert run.finished_at is not None
+    moment = run.finished_at
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(zone)
+
+
+def _daily_key(run: RunSnapshot, zone: ZoneInfo) -> BucketKey:
+    return (_local_finish(run, zone).date(),)
+
+
+def _weekly_key(run: RunSnapshot, zone: ZoneInfo) -> BucketKey:
+    iso = _local_finish(run, zone).isocalendar()
+    return (iso.year, iso.week)
+
+
+def _monthly_key(run: RunSnapshot, zone: ZoneInfo) -> BucketKey:
+    local = _local_finish(run, zone)
+    return (local.year, local.month)
+
+
+def _keep_newest_per_bucket(
+    successful: Sequence[RunSnapshot],
+    key: Callable[[RunSnapshot, ZoneInfo], BucketKey],
+    count: int,
+    zone: ZoneInfo,
+) -> set[int]:
+    """Keep the newest run in each of the newest ``count`` buckets."""
+    if count == 0:
+        return set()
+    newest_per_bucket: dict[BucketKey, RunSnapshot] = {}
+    for run in successful:
+        bucket = key(run, zone)
+        newest_per_bucket.setdefault(bucket, run)
+    kept: set[int] = set()
+    for bucket in list(newest_per_bucket)[:count]:
+        kept.add(newest_per_bucket[bucket].run_id)
+    return kept
+
+
+def select_for_bucket_deletion(
+    runs: Sequence[RunSnapshot],
+    policy: BucketRetentionPolicy,
+) -> list[RunSnapshot]:
+    """Return successful runs that no daily, weekly or monthly bucket keeps.
+
+    Only successful runs are candidates. For each enabled bucket the newest
+    run is kept. The result is ordered oldest first.
+    """
+    zone = ZoneInfo(policy.timezone)
+    successful = [
+        run for run in runs if run.status in KEEP_STATUSES and run.finished_at is not None
+    ]
+    successful.sort(
+        key=lambda run: _local_finish(run, zone),
+        reverse=True,
+    )
+    protected: set[int] = set()
+    protected |= _keep_newest_per_bucket(successful, _daily_key, policy.keep_daily, zone)
+    protected |= _keep_newest_per_bucket(successful, _weekly_key, policy.keep_weekly, zone)
+    protected |= _keep_newest_per_bucket(successful, _monthly_key, policy.keep_monthly, zone)
+    expired = [run for run in successful if run.run_id not in protected]
+    expired.sort(key=lambda run: _local_finish(run, zone))
+    return expired
+
+
+__all__ = [
+    "BucketRetentionPolicy",
+    "KEEP_STATUSES",
+    "select_for_bucket_deletion",
+    "select_for_deletion",
+]

@@ -54,8 +54,12 @@ class BackupJob(SQLModel, table=True):
     server_id: int = Field(foreign_key="servers.id", index=True)
     schedule_cron: str
     storage_target: str
+    timezone: str = Field(default="Asia/Tehran")
     retention_days: int = Field(default=30, ge=0)
     retention_copies: int = Field(default=7, ge=1)
+    keep_daily: int = Field(default=7, ge=0)
+    keep_weekly: int = Field(default=4, ge=0)
+    keep_monthly: int = Field(default=12, ge=0)
     tags: str = Field(default="")
     enabled: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
@@ -94,4 +98,40 @@ class RestoreRequest(SQLModel, table=True):
     approved_by: str | None = None
     approved_at: datetime | None = None
     result: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class JobLock(SQLModel, table=True):
+    """One row per running job. The primary key prevents a second run."""
+
+    __tablename__ = "job_locks"
+
+    job_id: int = Field(foreign_key="backup_jobs.id", primary_key=True)
+    owner: str
+    acquired_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+
+
+class JobSchedule(SQLModel, table=True):
+    """The last scheduled occurrence that the scheduler handled."""
+
+    __tablename__ = "job_schedules"
+
+    job_id: int = Field(foreign_key="backup_jobs.id", primary_key=True)
+    last_due_at: datetime | None = None
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class AuditEvent(SQLModel, table=True):
+    """An append-only record of a scheduler, backup or retention action."""
+
+    __tablename__ = "audit_events"
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: str = Field(index=True)
+    job_id: int | None = Field(default=None, foreign_key="backup_jobs.id", index=True)
+    run_id: int | None = Field(default=None, foreign_key="backup_runs.id", index=True)
+    actor: str
+    message: str
+    details: str | None = None
     created_at: datetime = Field(default_factory=utcnow)

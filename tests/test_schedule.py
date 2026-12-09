@@ -6,7 +6,13 @@ from datetime import UTC, datetime
 
 import pytest
 from app.core.domain import BackupJobSpec
-from app.core.schedule import CronExpression, InvalidCron, is_due, next_run_after
+from app.core.schedule import (
+    CronExpression,
+    InvalidCron,
+    is_due,
+    latest_occurrence,
+    next_run_after,
+)
 from app.services.scheduler import select_due_jobs
 
 
@@ -37,6 +43,26 @@ def test_next_run_after_crosses_a_day() -> None:
     assert next_run_after("0 2 * * *", moment) == datetime(
         2026, 1, 2, 2, 0, tzinfo=UTC
     )
+
+
+def test_latest_occurrence_returns_the_previous_day_before_the_time() -> None:
+    moment = datetime(2026, 1, 1, 1, 30, tzinfo=UTC)
+    assert latest_occurrence("0 2 * * *", moment) == datetime(
+        2025, 12, 31, 2, 0, tzinfo=UTC
+    )
+
+
+def test_latest_occurrence_returns_the_same_day_after_the_time() -> None:
+    moment = datetime(2026, 1, 1, 2, 0, 30, tzinfo=UTC)
+    assert latest_occurrence("0 2 * * *", moment) == datetime(
+        2026, 1, 1, 2, 0, tzinfo=UTC
+    )
+
+
+def test_latest_occurrence_handles_a_weekly_schedule() -> None:
+    moment = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)  # Thursday
+    occurrence = latest_occurrence("30 1 * * 1", moment)
+    assert occurrence == datetime(2025, 12, 29, 1, 30, tzinfo=UTC)
 
 
 def test_is_due_without_previous_run_uses_the_current_minute() -> None:

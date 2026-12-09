@@ -3,22 +3,32 @@
 Self-hosted database backup manager with scheduled backups, off-host copies,
 verified restores and a web panel.
 
-This repository contains **piece 1**: the skeleton, the domain core, the
-PostgreSQL backup path, local storage with SHA-256 manifests, the CLI, a
-read-only API and the test suite. Oracle, SFTP, S3, auth, notifications and
-restore execution are stubs or later pieces.
+This repository contains **pieces 1 and 2**: the skeleton, the domain core,
+the PostgreSQL backup path, local storage with SHA-256 manifests, the CLI, a
+read-only API, a time-zone aware scheduler daemon, job locks, catch-up,
+daily/weekly/monthly retention, audit rows and the test suite. Oracle, SFTP,
+S3, auth, notifications and restore execution are stubs or later pieces.
 
-## Features in this piece
+## Features
 
 - PostgreSQL 11 to 17 backup through a version-specific `pg_dump`, custom
   format, real progress and a hard timeout.
 - Local storage directory with a SHA-256 manifest beside each artifact.
 - Size, checksum and path-traversal checks.
 - Credentials encrypted with a Fernet key from the environment.
-- CLI: `dbmon servers add`, `dbmon backup run <job>`.
+- Scheduler daemon (`dbmon-scheduler`) that wakes every 30 seconds, uses the
+  job cron in the job timezone (default `Asia/Tehran`) and never overlaps a
+  job with a database lock.
+- Catch-up of a missed run once when it is less than 6 hours late. Older
+  misses are recorded and skipped.
+- Daily, weekly and monthly retention. Only files with a DBMON manifest are
+  deleted, manifest first.
+- Audit row and notifier call for every run outcome.
+- CLI: `dbmon servers add`, `dbmon backup run <job>`,
+  `dbmon retention apply <job> [--dry-run]`.
 - FastAPI: `/api/health`, `/api/servers`, `/api/runs`.
 - React + Vite panel source that lists servers and runs.
-- Alembic migration for the full piece 1 schema.
+- Alembic migrations for the full schema.
 - Oracle `expdp`/`rman` discovery and an interface-complete stub.
 - SFTP and S3 adapter stubs with the same storage interface.
 
@@ -27,15 +37,16 @@ restore execution are stubs or later pieces.
 ```
 app/core        pure domain: servers, jobs, runs, retention, health, cron
 app/adapters    PostgreSQL, Oracle stub, local/SFTP/S3 storage, command runner
-app/services    backup runner, scheduler, verifier, restorer, notifier, secrets
+app/services    scheduler, backup runner, verifier, restorer, retention,
+                audit, locks, notifier, secrets
 app/models      SQLModel tables
 app/api         FastAPI routers
 app/cli.py      command-line entry points
 alembic/        migrations
 tests/          pytest suite
 web/            React + Vite + TypeScript panel
-docs/           architecture and decision records
-deploy/         systemd unit and deployment notes
+docs/           architecture, runbook, engine guide and decision records
+deploy/         systemd units and deployment notes
 ```
 
 ## Quick start
@@ -75,7 +86,7 @@ echo 'change-me' | dbmon servers add \
   --username backup --password-stdin
 ```
 
-Piece 1 has no job-create command. Add a job with a short Python snippet:
+Add a job with a short Python snippet:
 
 ```bash
 python - <<'PY'
@@ -91,9 +102,11 @@ with Session(engine) as session:
         name="nightly-pg-local",
         server_id=server.id,
         schedule_cron="0 2 * * *",
+        timezone="Asia/Tehran",
         storage_target="./backups",
-        retention_days=30,
-        retention_copies=7,
+        keep_daily=7,
+        keep_weekly=4,
+        keep_monthly=12,
         tags="nightly,local",
     ))
     session.commit()
@@ -108,6 +121,40 @@ dbmon backup run nightly-pg-local
 
 The run is stored with its status, size, SHA-256 and artifact path. The
 manifest is written next to the artifact as `<name>.sha256.json`.
+
+## Scheduler
+
+Run one tick:
+
+```bash
+dbmon-scheduler --once
+```
+
+Run the daemon:
+
+```bash
+dbmon-scheduler
+```
+
+The scheduler reads `DBMON_SCHEDULER_INTERVAL_SECONDS` (default 30) and
+`DBMON_MISSED_RUN_MAX_HOURS` (default 6). Install
+`deploy/systemd/dbmon-scheduler.service` for a permanent service.
+
+A missed occurrence under 6 hours old runs once. An older miss writes one
+`missed_run` audit row and does not run. The scheduler uses one lock row per
+job, so two processes cannot run the same job.
+
+## Retention
+
+```bash
+dbmon retention apply nightly-pg-local --dry-run
+dbmon retention apply nightly-pg-local
+```
+
+Retention keeps the newest run in each of the newest daily, weekly and
+monthly buckets. It deletes only files inside the job storage root that have a
+DBMON manifest. It removes the manifest first. A failed backup never starts
+retention.
 
 ## API
 
@@ -147,7 +194,11 @@ optional `DBMON_TEST_PG_VERSION`; otherwise that test skips.
 
 ## Documentation
 
+- [Agent rules](AGENTS.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Runbook](docs/RUNBOOK.md)
+- [Adding a database engine](docs/ADDING_AN_ENGINE.md)
+- [Contributing](CONTRIBUTING.md)
 - [ADR 0001: no Django](docs/decisions/0001-no-django.md)
 - [ADR 0002: LDAP instead of local users](docs/decisions/0002-ldap-instead-of-local-users.md)
 - [ADR 0003: restore only onto registered scratch targets](docs/decisions/0003-restore-only-registered-scratch-targets.md)

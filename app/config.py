@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     log_level: str = "INFO"
+    scheduler_interval_seconds: int = 30
+    missed_run_max_hours: float = 6.0
     ldap_url: str = ""
     ldap_base_dn: str = ""
     ldap_group_admin: str = ""

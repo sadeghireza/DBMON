@@ -11,8 +11,20 @@ environment are enough.
    database URL and the version-specific tool paths. Restrict the file to the
    service user (`chmod 600`).
 4. Run `alembic upgrade head`.
-5. Install `systemd/dbmon-api.service` and start it.
+5. Install both units and start them:
+   - `systemd/dbmon-api.service`
+   - `systemd/dbmon-scheduler.service`
 6. Put an authenticated reverse proxy in front of the API until the auth piece
    is delivered. Do not expose port 8000 to an untrusted network.
 
-The API binds to `127.0.0.1` by default.
+The API binds to `127.0.0.1` by default. The scheduler wakes every 30 seconds
+and can be tested with:
+
+```bash
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon-scheduler --once
+```
+
+The scheduler unit name is `dbmon-scheduler.service`.
+
+See `docs/RUNBOOK.md` for install, first backup, retention and restore drill
+steps.

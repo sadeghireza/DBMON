@@ -5,6 +5,7 @@ Examples::
     dbmon servers add --name pg01 --engine postgresql --version 16 \\
         --host 127.0.0.1 --database app --username backup --password-stdin
     dbmon backup run nightly-pg01
+    dbmon retention apply nightly-pg01 --dry-run
 """
 
 from __future__ import annotations
@@ -13,26 +14,25 @@ import argparse
 import getpass
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlmodel import Session, select
 
-from app.adapters.oracle import OracleAdapter
-from app.adapters.postgres import PostgresAdapter
-from app.adapters.process import SubprocessCommandRunner
-from app.adapters.storage.local import LocalStorageAdapter
-from app.adapters.storage.s3 import S3StorageAdapter
-from app.adapters.storage.sftp import SftpStorageAdapter
 from app.config import Settings, get_settings
 from app.core.domain import DatabaseCredential
 from app.core.enums import Engine, RunStatus
 from app.core.errors import DbmonError
 from app.db import create_db_engine, create_tables
-from app.models import BackupJob, BackupRun, Server
+from app.models import BackupJob, Server
+from app.services.audit import record_event
 from app.services.backup import run_backup
-from app.services.records import server_to_domain
-from app.services.secrets import SecretCipher, SecretKeyError, load_credential, save_credential
+from app.services.notifier import NotifierRegistry, outcome_event
+from app.services.retention import RetentionReport, apply_retention
+from app.services.runs import finish_run, log_path_for, start_run
+from app.services.runtime import build_storage, load_execution
+from app.services.secrets import SecretCipher, SecretKeyError, save_credential
 
 DEFAULT_PORTS = {Engine.POSTGRESQL.value: 5432, Engine.ORACLE.value: 1521}
 
@@ -64,6 +64,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--storage-dir", help="Override the job storage target for local storage")
     run.add_argument("--workdir")
     run.add_argument("--log-dir")
+
+    retention = sub.add_parser("retention", help="Apply or preview retention")
+    retention_sub = retention.add_subparsers(dest="retention_command", required=True)
+    apply = retention_sub.add_parser("apply", help="Delete expired artifacts for one job")
+    apply.add_argument("job", help="Job name or numeric id")
+    apply.add_argument("--dry-run", action="store_true", help="Print planned deletions only")
+    apply.add_argument("--database-url")
 
     return parser
 
@@ -113,29 +120,6 @@ def add_server(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _build_storage(target: str, settings: Settings, min_bytes: int):
-    if target.startswith("sftp:"):
-        return SftpStorageAdapter(host=target.removeprefix("sftp:"), remote_path="/")
-    if target.startswith("s3:"):
-        return S3StorageAdapter(bucket=target.removeprefix("s3:"))
-    path = target.removeprefix("local:")
-    return LocalStorageAdapter(Path(path), min_size_bytes=min_bytes)
-
-
-def _build_adapter(server: Server, settings: Settings):
-    runner = SubprocessCommandRunner()
-    kwargs = {
-        "command_timeout_seconds": settings.command_timeout_seconds,
-        "min_artifact_bytes": settings.min_artifact_bytes,
-        "sslmode": settings.pg_sslmode,
-    }
-    if server.engine == Engine.POSTGRESQL.value:
-        return PostgresAdapter.for_version(runner, server.version, **kwargs)
-    if server.engine == Engine.ORACLE.value:
-        return OracleAdapter.for_version(runner, server.version)
-    raise DbmonError(f"Unsupported engine: {server.engine}")
-
-
 def _find_job(session: Session, reference: str) -> BackupJob:
     if reference.isdigit():
         job = session.get(BackupJob, int(reference))
@@ -151,77 +135,84 @@ def run_backup_job(args: argparse.Namespace, settings: Settings) -> int:
     create_tables(engine)
     with Session(engine) as session:
         job = _find_job(session, args.job)
-        server_row = session.get(Server, job.server_id)
-        if server_row is None:
-            raise DbmonError(f"Server {job.server_id} for job '{job.name}' was not found.")
         if not job.enabled:
             raise DbmonError(f"Job '{job.name}' is disabled.")
-        if server_row.credential_ref is None:
-            raise DbmonError(f"Server '{server_row.name}' has no stored credential.")
-        cipher = SecretCipher.from_environment()
-        credential = load_credential(session, cipher, server_row.credential_ref)
-        server = server_to_domain(server_row)
-        adapter = _build_adapter(server_row, settings)
-        storage = _build_storage(
-            args.storage_dir or job.storage_target,
-            settings,
-            settings.min_artifact_bytes,
-        )
-        workdir = Path(args.workdir or settings.workdir) / job.name
+        execution = load_execution(session, job, settings)
+        if args.storage_dir:
+            execution = replace(
+                execution,
+                storage=build_storage(args.storage_dir, settings.min_artifact_bytes),
+            )
         log_dir = Path(args.log_dir or settings.log_dir)
+        workdir = Path(args.workdir or settings.workdir) / job.name
         started = datetime.now(UTC)
-        run = BackupRun(
-            job_id=job.id,
-            status=RunStatus.RUNNING.value,
-            started_at=started,
-            log_path=str(log_dir / f"{job.name}-{started:%Y%m%dT%H%M%SZ}.log"),
-        )
-        session.add(run)
-        session.commit()
-        session.refresh(run)
-
+        log_path = log_path_for(log_dir, job.name, started)
+        run = start_run(session, job, log_path=log_path, started_at=started)
         outcome = run_backup(
-            job=job_to_domain_safe(job),
-            server=server,
-            credential=credential,
-            adapter=adapter,
-            storage=storage,
+            job=execution.job,
+            server=execution.server,
+            credential=execution.credential,
+            adapter=execution.adapter,
+            storage=execution.storage,
             workdir=workdir,
-            log_path=Path(run.log_path or ""),
+            log_path=log_path,
         )
-        run.status = outcome.status.value
-        run.finished_at = outcome.finished_at
-        run.size_bytes = outcome.size_bytes
-        run.sha256 = outcome.sha256
-        run.artifact_path = outcome.artifact_path
-        run.manifest_path = outcome.manifest_path
-        run.error = outcome.error
-        session.add(run)
-        session.commit()
-        session.refresh(run)
+        run = finish_run(session, run, outcome)
+        record_event(
+            session,
+            kind=f"backup_{outcome.status.value}",
+            actor="cli",
+            message=f"Job {job.name} finished with status {outcome.status.value}",
+            job_id=job.id,
+            run_id=run.id,
+            details={"size_bytes": outcome.size_bytes, "sha256": outcome.sha256},
+        )
+        NotifierRegistry().notify(
+            outcome_event(
+                job.name,
+                outcome.status.value,
+                error=outcome.error,
+                size_bytes=outcome.size_bytes,
+            )
+        )
+        retention_report: RetentionReport | None = None
+        if outcome.status is RunStatus.VERIFIED:
+            retention_report = apply_retention(session, job, actor="cli")
+        run_id = run.id
+        run_status = run.status
+        artifact_path = run.artifact_path
+        run_error = run.error
 
-    print(f"Run {run.id} finished with status {run.status}.")
-    if run.artifact_path:
-        print(f"Artifact: {run.artifact_path}")
-    if run.error:
-        print(f"Error: {run.error}", file=sys.stderr)
-    return 0 if run.status in {RunStatus.SUCCEEDED.value, RunStatus.VERIFIED.value} else 1
+    print(f"Run {run_id} finished with status {run_status}.")
+    if artifact_path:
+        print(f"Artifact: {artifact_path}")
+    if retention_report is not None and retention_report.deleted:
+        print(f"Retention deleted {len(retention_report.deleted)} old artifact(s).")
+    if run_error:
+        print(f"Error: {run_error}", file=sys.stderr)
+    return 0 if run_status in {RunStatus.SUCCEEDED.value, RunStatus.VERIFIED.value} else 1
 
 
-def job_to_domain_safe(job: BackupJob):
-    """Convert a job row without re-validating the cron expression twice."""
-    from app.core.domain import BackupJobSpec
-
-    return BackupJobSpec(
-        name=job.name,
-        server_id=job.server_id or 0,
-        schedule_cron=job.schedule_cron,
-        storage_target=job.storage_target,
-        retention_days=job.retention_days,
-        retention_copies=job.retention_copies,
-        tags=tuple(tag.strip() for tag in job.tags.split(",") if tag.strip()),
-        enabled=job.enabled,
+def apply_retention_job(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    with Session(engine) as session:
+        job = _find_job(session, args.job)
+        job_name = job.name
+        report = apply_retention(session, job, actor="cli", dry_run=args.dry_run)
+    actions = report.planned if report.dry_run else report.deleted
+    label = "Would delete" if report.dry_run else "Deleted"
+    for action in actions:
+        print(f"{label}: {action.artifact_path} (run {action.run_id})")
+    for skipped in report.skipped:
+        print(f"Skipped: {skipped}", file=sys.stderr)
+    if not actions:
+        print("No artifacts to delete.")
+    print(
+        f"Retention job={job_name} planned={len(report.planned)} "
+        f"deleted={len(report.deleted)} skipped={len(report.skipped)}"
     )
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -233,6 +224,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return add_server(args, settings)
         if args.command == "backup" and args.backup_command == "run":
             return run_backup_job(args, settings)
+        if args.command == "retention" and args.retention_command == "apply":
+            return apply_retention_job(args, settings)
     except (DbmonError, SecretKeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

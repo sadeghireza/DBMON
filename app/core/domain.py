@@ -52,8 +52,12 @@ class BackupJobSpec:
     server_id: int
     schedule_cron: str
     storage_target: str
+    timezone: str = "Asia/Tehran"
     retention_days: int = 30
     retention_copies: int = 7
+    keep_daily: int = 7
+    keep_weekly: int = 4
+    keep_monthly: int = 12
     tags: tuple[str, ...] = ()
     enabled: bool = True
 
@@ -95,7 +99,11 @@ class RunSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class RetentionPolicy:
-    """Keep a backup if it is young enough or one of the newest copies."""
+    """Keep a backup if it is young enough or one of the newest copies.
+
+    This is the piece 1 policy. Piece 2 jobs use
+    :class:`BucketRetentionPolicy` for daily, weekly and monthly buckets.
+    """
 
     keep_days: int = 30
     keep_copies: int = 7
@@ -105,6 +113,28 @@ class RetentionPolicy:
             raise ValueError("keep_days must be zero or greater")
         if self.keep_copies < 1:
             raise ValueError("keep_copies must be at least one")
+
+
+@dataclass(frozen=True, slots=True)
+class BucketRetentionPolicy:
+    """Keep the newest run in each of the newest daily, weekly and monthly buckets.
+
+    A value of zero disables that bucket. At least one bucket must be enabled.
+    Bucket boundaries use the job timezone.
+    """
+
+    keep_daily: int = 7
+    keep_weekly: int = 4
+    keep_monthly: int = 12
+    timezone: str = "UTC"
+
+    def __post_init__(self) -> None:
+        for name in ("keep_daily", "keep_weekly", "keep_monthly"):
+            value = getattr(self, name)
+            if value < 0:
+                raise ValueError(f"{name} must be zero or greater")
+        if self.keep_daily == 0 and self.keep_weekly == 0 and self.keep_monthly == 0:
+            raise ValueError("At least one retention bucket must be enabled")
 
 
 @dataclass(frozen=True, slots=True)

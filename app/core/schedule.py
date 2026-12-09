@@ -8,7 +8,7 @@ seconds, years or macros. Times are evaluated in UTC by the caller.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from app.core.errors import DbmonError
 
@@ -82,19 +82,55 @@ class CronExpression:
             source=expression,
         )
 
-    def matches(self, moment: datetime) -> bool:
-        cron_dow = moment.isoweekday() % 7  # Sunday -> 0
-        if moment.minute not in self.minute or moment.hour not in self.hour:
+    def _day_matches(self, day: date) -> bool:
+        if day.month not in self.month:
             return False
-        if moment.month not in self.month:
-            return False
-        dom_ok = moment.day in self.day_of_month
-        dow_ok = cron_dow in self.day_of_week
+        dom_ok = day.day in self.day_of_month
+        dow_ok = (day.isoweekday() % 7) in self.day_of_week
         dom_restricted = self.day_of_month != frozenset(DAY_OF_MONTH)
         dow_restricted = self.day_of_week != frozenset(DAY_OF_WEEK)
         if dom_restricted and dow_restricted:
             return dom_ok or dow_ok
         return dom_ok and dow_ok
+
+    def matches(self, moment: datetime) -> bool:
+        if moment.minute not in self.minute or moment.hour not in self.hour:
+            return False
+        return self._day_matches(moment.date())
+
+    def latest_at_or_before(self, moment: datetime) -> datetime:
+        """Return the latest fire time at or before ``moment``.
+
+        ``moment`` must be timezone-aware. The search walks back day by day,
+        so it stays cheap for daily, weekly and monthly schedules.
+        """
+        if moment.tzinfo is None:
+            raise ValueError("moment must be timezone-aware")
+        local = moment.replace(second=0, microsecond=0)
+        hours = sorted(self.hour, reverse=True)
+        minutes = sorted(self.minute, reverse=True)
+        for offset in range(0, 366 * 8):
+            day = local.date() - timedelta(days=offset)
+            if not self._day_matches(day):
+                continue
+            if offset == 0:
+                for hour in hours:
+                    if hour > local.hour:
+                        continue
+                    for minute in minutes:
+                        candidate = local.replace(hour=hour, minute=minute)
+                        if candidate <= local:
+                            return candidate
+                continue
+            return datetime(
+                day.year,
+                day.month,
+                day.day,
+                hours[0],
+                minutes[0],
+                tzinfo=moment.tzinfo,
+            )
+        raise InvalidCron(f"Cron expression never fires: {self.source!r}")
 
     def next_after(self, moment: datetime) -> datetime:
         """Return the first matching minute strictly after ``moment``.
@@ -114,6 +150,11 @@ class CronExpression:
 def next_run_after(expression: str, moment: datetime) -> datetime:
     """Parse ``expression`` and return its next fire time."""
     return CronExpression.parse(expression).next_after(moment)
+
+
+def latest_occurrence(expression: str, moment: datetime) -> datetime:
+    """Parse ``expression`` and return its latest fire time at or before ``moment``."""
+    return CronExpression.parse(expression).latest_at_or_before(moment)
 
 
 def is_due(expression: str, last_run_at: datetime | None, now: datetime) -> bool:
