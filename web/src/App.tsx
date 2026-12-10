@@ -9,14 +9,24 @@ import {
   type Session,
 } from "./api";
 import { AgentsTab } from "./agents";
+import { ArtifactsView } from "./artifacts";
 import { LoginScreen } from "./auth";
-import { DashboardView } from "./dashboard";
+import { DashboardView, ServerView } from "./dashboard";
 import { JobsTab } from "./jobs";
 import { RunsPanel } from "./runs";
 import { AlertsTab, DestinationsTab, ServersTab } from "./settings";
 import { Icon, type IconName } from "./ui";
 
-type View = "dashboard" | "runs" | "jobs" | "servers" | "storage" | "agents" | "settings";
+type View =
+  | "dashboard"
+  | "runs"
+  | "artifacts"
+  | "server"
+  | "jobs"
+  | "servers"
+  | "storage"
+  | "agents"
+  | "settings";
 
 const NAV: { label: string; items: { view: View; label: string; icon: IconName }[] }[] = [
   {
@@ -24,6 +34,7 @@ const NAV: { label: string; items: { view: View; label: string; icon: IconName }
     items: [
       { view: "dashboard", label: "Dashboard", icon: "dashboard" },
       { view: "runs", label: "Runs", icon: "runs" },
+      { view: "artifacts", label: "Artifacts", icon: "storage" },
     ],
   },
   {
@@ -44,6 +55,8 @@ const NAV: { label: string; items: { view: View; label: string; icon: IconName }
 const TITLES: Record<View, { title: string; subtitle: string }> = {
   dashboard: { title: "Dashboard", subtitle: "Backup health across every server" },
   runs: { title: "Runs", subtitle: "History, copies and restore tests" },
+  artifacts: { title: "Artifacts", subtitle: "Stored files, chain, state and legal hold" },
+  server: { title: "Server", subtitle: "Jobs and last result on one server" },
   jobs: { title: "Jobs", subtitle: "Schedules, retention and storage" },
   servers: { title: "Servers", subtitle: "Source databases" },
   storage: { title: "Storage", subtitle: "Destinations and remote copies" },
@@ -56,6 +69,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null | "loading">("loading");
   const [view, setView] = useState<View>("dashboard");
   const [runId, setRunId] = useState<number | null>(null);
+  const [serverId, setServerId] = useState<number | null>(null);
 
   useEffect(() => {
     fetchHealth()
@@ -178,7 +192,18 @@ export default function App() {
         </header>
         <div className="content">
           {view === "dashboard" && (
-            <DashboardView onNavigate={setView} onOpenRun={openRun} />
+            <DashboardView
+              onNavigate={setView}
+              onOpenRun={openRun}
+              onOpenServer={(id) => {
+                setServerId(id);
+                setView("server");
+              }}
+            />
+          )}
+          {view === "artifacts" && <ArtifactsView />}
+          {view === "server" && serverId !== null && (
+            <ServerView serverId={serverId} onBack={() => setView("dashboard")} />
           )}
           {view === "runs" && (
             <RunsPanel initialRunId={runId} onRunOpened={() => setRunId(null)} />

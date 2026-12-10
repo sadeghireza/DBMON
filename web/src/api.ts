@@ -44,6 +44,7 @@ export interface Destination {
   endpoint_url: string;
   region: string;
   path_style: boolean;
+  min_free_percent: number;
   enabled: boolean;
   secret_set: boolean;
   created_at: string;
@@ -70,14 +71,95 @@ export interface Job {
   keep_daily: number;
   keep_weekly: number;
   keep_monthly: number;
+  keep_yearly: number;
+  size_cap_gb: number;
+  remote_retention_days: number;
+  remote_retention_copies: number;
+  remote_keep_daily: number;
+  remote_keep_weekly: number;
+  remote_keep_monthly: number;
+  remote_keep_yearly: number;
+  backup_kind: string;
+  kind_label: string;
+  parent_job_id: number | null;
+  parent_name: string;
+  runnable: boolean;
+  chain_reason: string;
+  schema_only: boolean;
+  dump_format: string;
+  parallel_jobs: number;
   enabled: boolean;
   created_at: string | null;
 }
 
 export type JobInput = Omit<
   Job,
-  "id" | "server_name" | "agent_name" | "server_database" | "created_at"
+  | "id"
+  | "server_name"
+  | "agent_name"
+  | "server_database"
+  | "kind_label"
+  | "parent_name"
+  | "runnable"
+  | "chain_reason"
+  | "created_at"
 >;
+
+export interface BackupKind {
+  key: string;
+  label: string;
+  description: string;
+  requires_full: boolean;
+  implemented: boolean;
+}
+
+export interface ValidationCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface JobValidation {
+  ok: boolean;
+  errors: Record<string, string>;
+  checks: ValidationCheck[];
+}
+
+export interface RetentionPlan {
+  files_kept: number;
+  files_to_delete: number;
+  bytes_kept: number;
+  bytes_to_delete: number;
+  chain_rule: string;
+}
+
+export interface RetentionFile {
+  run_id: number;
+  finished_at: string | null;
+  size_bytes: number | null;
+  artifact_path: string;
+}
+
+export interface RetentionPreview {
+  dry_run: boolean;
+  files: RetentionFile[];
+  bytes_freed: number;
+  skipped: string[];
+}
+
+export interface Artifact {
+  run_id: number;
+  job_id: number;
+  job_name: string;
+  chain_job: string;
+  backup_kind: string;
+  created_at: string;
+  size_bytes: number | null;
+  sha256: string | null;
+  state: string;
+  held: boolean;
+  artifact_path: string | null;
+}
 
 export interface Agent {
   id: number;
@@ -99,6 +181,8 @@ export interface DashboardKpis {
   runs_today: number;
   success_rate_7d: number | null;
   total_size_bytes: number;
+  archived_size_bytes: number;
+  held_size_bytes: number;
   last_failure_at: string | null;
   last_failure_job: string;
 }
@@ -391,8 +475,26 @@ export const fetchRunHealth = (id: number) => request<RunHealth>(`/api/runs/${id
 export const fetchRun = (id: number) => request<RunDetail>(`/api/runs/${id}`);
 export const fetchSchedulePreview = (cron: string, timezone: string) =>
   request<SchedulePreview>(
-    `/api/jobs/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`,
+    `/api/jobs/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(
+      timezone,
+    )}&count=5`,
   );
+export const fetchBackupKinds = (engine: string) =>
+  request<BackupKind[]>(`/api/jobs/kinds?engine=${encodeURIComponent(engine)}`);
+export const validateJob = (input: JobInput) =>
+  request<JobValidation>("/api/jobs/validate", { method: "POST", body: body(input) });
+export const duplicateJob = (id: number) =>
+  request<Job>("/api/jobs/${id}/duplicate", { method: "POST" });
+export const fetchRetentionPlan = (id: number) =>
+  request<RetentionPlan>(`/api/jobs/${id}/retention-plan`);
+export const fetchRetentionPreview = (id: number) =>
+  request<RetentionPreview>(`/api/jobs/${id}/retention-preview`, { method: "POST" });
+export const fetchArtifacts = () => request<Artifact[]>("/api/artifacts");
+export const setArtifactHold = (runId: number, held: boolean) =>
+  request<Artifact>(`/api/artifacts/${runId}/hold`, {
+    method: "POST",
+    body: body({ held }),
+  });
 export const createJob = (input: JobInput) =>
   request<Job>("/api/jobs", { method: "POST", body: body(input) });
 export const updateJob = (id: number, input: JobInput) =>

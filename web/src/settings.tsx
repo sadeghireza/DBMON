@@ -389,6 +389,7 @@ interface DestinationFormState {
   endpoint_url: string;
   region: string;
   path_style: boolean;
+  min_free_percent: string;
   secret: string;
   enabled: boolean;
 }
@@ -407,6 +408,7 @@ function emptyDestination(): DestinationFormState {
     endpoint_url: "",
     region: "",
     path_style: false,
+    min_free_percent: "10",
     secret: "",
     enabled: true,
   };
@@ -426,6 +428,7 @@ function destinationFormState(row: Destination): DestinationFormState {
     endpoint_url: row.endpoint_url,
     region: row.region,
     path_style: row.path_style,
+    min_free_percent: String(row.min_free_percent),
     secret: "",
     enabled: row.enabled,
   };
@@ -445,6 +448,7 @@ function toDestinationInput(form: DestinationFormState): DestinationInput {
     endpoint_url: form.endpoint_url.trim(),
     region: form.region.trim(),
     path_style: form.path_style,
+    min_free_percent: Number(form.min_free_percent),
     enabled: form.enabled,
     ...(form.secret ? { secret: form.secret } : {}),
   };
@@ -639,6 +643,17 @@ function DestinationEditor({
             </Field>
           </>
         )}
+        <Field
+          label="Alert below free %"
+          hint="0 turns the threshold off. A crossing sends one storage alert."
+          error={errors.min_free_percent}
+        >
+          <input
+            inputMode="numeric"
+            value={form.min_free_percent}
+            onChange={(event) => set("min_free_percent", event.target.value)}
+          />
+        </Field>
         <Field label="Enabled">
           <input
             type="checkbox"

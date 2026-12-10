@@ -13,7 +13,13 @@ from pathlib import Path
 
 from app.adapters.base import EngineAdapter, ProgressCallback, StorageAdapter
 from app.core.artifact_manifest import ArtifactManifest
-from app.core.domain import BackupArtifact, BackupJobSpec, DatabaseCredential, DatabaseServer
+from app.core.domain import (
+    BackupArtifact,
+    BackupJobSpec,
+    BackupOptions,
+    DatabaseCredential,
+    DatabaseServer,
+)
 from app.core.enums import RunStatus
 from app.core.errors import BackupTimeout, DbmonError
 from app.core.fingerprint import SourceFingerprint
@@ -126,7 +132,24 @@ def run_backup(
     recorder = ProgressRecorder(log_path)
     callback = progress or recorder
     try:
-        artifact = adapter.backup(server, credential, workdir, progress=callback)
+        options = BackupOptions(
+            backup_kind=job.backup_kind,
+            schema_only=job.schema_only,
+            dump_format=job.dump_format,
+            parallel_jobs=job.parallel_jobs,
+        )
+        custom = getattr(adapter, "backup_with_options", None)
+        if callable(custom) and (
+            options.backup_kind != "full"
+            or options.schema_only
+            or options.dump_format != "custom"
+            or options.parallel_jobs > 1
+        ):
+            artifact = custom(
+                server, credential, workdir, options=options, progress=callback
+            )
+        else:
+            artifact = adapter.backup(server, credential, workdir, progress=callback)
         log_line(log_path, f"dump finished bytes={artifact.size_bytes}")
         fingerprint = source_fingerprint(adapter, server, credential, log_path)
         if fingerprint is not None:

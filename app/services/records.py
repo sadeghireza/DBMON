@@ -35,6 +35,13 @@ def job_to_domain(row: BackupJob) -> BackupJobSpec:
         keep_daily=row.keep_daily,
         keep_weekly=row.keep_weekly,
         keep_monthly=row.keep_monthly,
+        keep_yearly=row.keep_yearly,
+        size_cap_gb=row.size_cap_gb,
+        backup_kind=row.backup_kind,
+        parent_job_id=row.parent_job_id,
+        schema_only=row.schema_only,
+        dump_format=row.dump_format,
+        parallel_jobs=row.parallel_jobs,
         tags=tuple(tag.strip() for tag in row.tags.split(",") if tag.strip()),
         enabled=row.enabled,
     )

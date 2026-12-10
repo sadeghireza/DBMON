@@ -73,6 +73,13 @@ class BackupJob(SQLModel, table=True):
     name: str = Field(index=True, unique=True)
     server_id: int = Field(foreign_key="servers.id", index=True)
     agent_id: int | None = Field(default=None, foreign_key="agents.id", index=True)
+    backup_kind: str = Field(default="full")
+    parent_job_id: int | None = Field(
+        default=None, foreign_key="backup_jobs.id", index=True
+    )
+    schema_only: bool = Field(default=False)
+    dump_format: str = Field(default="custom")
+    parallel_jobs: int = Field(default=1, ge=1, le=16)
     schedule_cron: str
     storage_target: str
     remote_target: str | None = Field(default=None)
@@ -80,11 +87,19 @@ class BackupJob(SQLModel, table=True):
         default=None, foreign_key="destinations.id", index=True
     )
     timezone: str = Field(default="Asia/Tehran")
-    retention_days: int = Field(default=30, ge=0)
-    retention_copies: int = Field(default=7, ge=1)
+    retention_days: int = Field(default=0, ge=0)
+    retention_copies: int = Field(default=1, ge=1)
     keep_daily: int = Field(default=7, ge=0)
     keep_weekly: int = Field(default=4, ge=0)
     keep_monthly: int = Field(default=12, ge=0)
+    keep_yearly: int = Field(default=4, ge=0)
+    size_cap_gb: float = Field(default=0.0, ge=0)
+    remote_retention_days: int = Field(default=30, ge=0)
+    remote_retention_copies: int = Field(default=7, ge=1)
+    remote_keep_daily: int = Field(default=7, ge=0)
+    remote_keep_weekly: int = Field(default=4, ge=0)
+    remote_keep_monthly: int = Field(default=12, ge=0)
+    remote_keep_yearly: int = Field(default=4, ge=0)
     tags: str = Field(default="")
     enabled: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
@@ -113,6 +128,7 @@ class BackupRun(SQLModel, table=True):
     restore_test_error: str | None = None
     log_path: str | None = None
     error: str | None = None
+    held: bool = Field(default=False)
 
 
 class RestoreRequest(SQLModel, table=True):
@@ -151,6 +167,7 @@ class Destination(SQLModel, table=True):
     endpoint_url: str = Field(default="")
     region: str = Field(default="")
     path_style: bool = Field(default=False)
+    min_free_percent: int = Field(default=0, ge=0, le=100)
     credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
     enabled: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)

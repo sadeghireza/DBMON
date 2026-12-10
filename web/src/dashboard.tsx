@@ -107,6 +107,22 @@ function RunsChart({ series }: { series: DashboardDayRuns[] }) {
   );
 }
 
+function storageUnit(maxBytes: number): { label: string; divisor: number; digits: number } {
+  if (maxBytes >= 1024 ** 4) {
+    return { label: "TB", divisor: 1024 ** 4, digits: 2 };
+  }
+  if (maxBytes >= 1024 ** 3) {
+    return { label: "GB", divisor: 1024 ** 3, digits: 2 };
+  }
+  if (maxBytes >= 1024 ** 2) {
+    return { label: "MB", divisor: 1024 ** 2, digits: 1 };
+  }
+  if (maxBytes >= 1024) {
+    return { label: "KB", divisor: 1024, digits: 1 };
+  }
+  return { label: "B", divisor: 1, digits: 0 };
+}
+
 function StorageChart({ series }: { series: DashboardDaySize[] }) {
   const width = 620;
   const height = 210;
@@ -117,6 +133,7 @@ function StorageChart({ series }: { series: DashboardDaySize[] }) {
   const plotW = width - left - right;
   const plotH = height - top - bottom;
   const max = Math.max(1, ...series.map((day) => day.size_bytes));
+  const unit = storageUnit(max);
   const step = series.length > 1 ? plotW / (series.length - 1) : plotW;
   const points = series.map((day, index) => {
     const x = left + index * step;
@@ -145,7 +162,7 @@ function StorageChart({ series }: { series: DashboardDaySize[] }) {
           <g key={index}>
             <line x1={left} y1={y} x2={width - right} y2={y} stroke="var(--grid)" />
             <text x={left - 6} y={y + 3} textAnchor="end" className="chart-axis">
-              {(value / 1024 ** 3).toFixed(value >= 10 * 1024 ** 3 ? 0 : 2)}
+              {(value / unit.divisor).toFixed(unit.digits)}
             </text>
           </g>
         );
@@ -199,6 +216,57 @@ function JobRow({ job }: { job: DashboardJob }) {
   );
 }
 
+function ServerCard({
+  server,
+  onOpen,
+}: {
+  server: DashboardServer;
+  onOpen: (id: number) => void;
+}) {
+  const runs = server.jobs
+    .filter((job) => job.last_run_at)
+    .sort((a, b) => String(b.last_run_at).localeCompare(String(a.last_run_at)));
+  const last = runs[0];
+  const next = server.jobs
+    .map((job) => job.next_run_at)
+    .filter((value): value is string => Boolean(value))
+    .sort()[0];
+  return (
+    <button className="server-card" onClick={() => onOpen(server.id)}>
+      <span className="server-card__head">
+        <span className="row-title">
+          <strong>{server.name}</strong>
+          <StatusChip status={serverStatus(server)} />
+        </span>
+        <span className="tag mono">
+          {server.engine} {server.version}
+        </span>
+      </span>
+      <span className="row-sub mono">
+        {server.host}:{server.port}/{server.database}
+      </span>
+      <span className="server-card__grid">
+        <span>
+          <span className="kpi-label">Last backup</span>
+          <span className="mono">{last ? formatTime(last.last_run_at) : "never"}</span>
+        </span>
+        <span>
+          <span className="kpi-label">Size</span>
+          <span className="mono">{last ? formatBytes(last.last_size_bytes) : "—"}</span>
+        </span>
+        <span>
+          <span className="kpi-label">Next run</span>
+          <span className="mono">{next ? formatTime(next) : "—"}</span>
+        </span>
+        <span>
+          <span className="kpi-label">Jobs</span>
+          <span className="mono">{server.jobs.length}</span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
 function AgentStrip({ agents }: { agents: Agent[] }) {
   if (agents.length === 0) {
     return <p className="empty">No agents. Create one to reach a database behind a firewall.</p>;
@@ -227,12 +295,104 @@ function AgentStrip({ agents }: { agents: Agent[] }) {
   );
 }
 
+export function ServerView({
+  serverId,
+  onBack,
+}: {
+  serverId: number;
+  onBack: () => void;
+}) {
+  const [data, setData] = useState<Dashboard | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    fetchDashboard()
+      .then(setData)
+      .catch((reason: unknown) => setError(messageOf(reason)));
+  }, []);
+  if (error) {
+    return <p className="error">{error}</p>;
+  }
+  const server = data?.servers.find((row) => row.id === serverId);
+  if (!server) {
+    return <p className="empty">Reading server…</p>;
+  }
+  const runs = server.jobs
+    .filter((job) => job.last_run_at)
+    .sort((a, b) => String(b.last_run_at).localeCompare(String(a.last_run_at)));
+  return (
+    <div className="stack">
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h3>{server.name}</h3>
+            <p className="panel-hint mono">
+              {server.engine} {server.version} · {server.host}:{server.port}/{server.database}
+            </p>
+          </div>
+          <button className="ghost" onClick={onBack}>
+            Back to dashboard
+          </button>
+        </div>
+        <div className="server-card__grid wide">
+          <span>
+            <span className="kpi-label">Status</span>
+            <StatusChip status={serverStatus(server)} />
+          </span>
+          <span>
+            <span className="kpi-label">Last backup</span>
+            <span className="mono">{runs[0] ? formatTime(runs[0].last_run_at) : "never"}</span>
+          </span>
+          <span>
+            <span className="kpi-label">Backup size</span>
+            <span className="mono">{runs[0] ? formatBytes(runs[0].last_size_bytes) : "—"}</span>
+          </span>
+          <span>
+            <span className="kpi-label">Jobs</span>
+            <span className="mono">{server.jobs.length}</span>
+          </span>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="panel-head">
+          <h3>Jobs on this server</h3>
+        </div>
+        {server.jobs.length === 0 ? (
+          <p className="empty">No job writes this server yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="board-table">
+              <thead>
+                <tr>
+                  <th>Job</th>
+                  <th>Status</th>
+                  <th>Last run</th>
+                  <th>Size</th>
+                  <th>Duration</th>
+                  <th>Next run</th>
+                  <th>Runner</th>
+                </tr>
+              </thead>
+              <tbody>
+                {server.jobs.map((job) => (
+                  <JobRow key={job.id} job={job} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export function DashboardView({
   onNavigate,
   onOpenRun,
+  onOpenServer,
 }: {
   onNavigate: (view: PanelView) => void;
   onOpenRun: (runId: number) => void;
+  onOpenServer: (serverId: number) => void;
 }) {
   const [data, setData] = useState<Dashboard | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -295,6 +455,16 @@ export function DashboardView({
           <span className="kpi-caption">latest verified copy per job</span>
         </div>
         <div className="kpi">
+          <span className="kpi-label">Archived size</span>
+          <strong className="kpi-value mono">{formatBytes(kpis.archived_size_bytes)}</strong>
+          <span className="kpi-caption">all stored run output</span>
+        </div>
+        <div className="kpi">
+          <span className="kpi-label">Legal hold</span>
+          <strong className="kpi-value mono">{formatBytes(kpis.held_size_bytes)}</strong>
+          <span className="kpi-caption">pinned, never deleted</span>
+        </div>
+        <div className="kpi">
           <span className="kpi-label">Last failure</span>
           <strong className={`kpi-value kpi-time mono ${kpis.last_failure_at ? "is-down" : ""}`}>
             {kpis.last_failure_at ? formatTime(kpis.last_failure_at) : "none"}
@@ -325,7 +495,7 @@ export function DashboardView({
               <h3>Storage growth</h3>
               <p className="panel-hint">Last 30 days · newest copy per job</p>
             </div>
-            <span className="axis-unit mono">GB</span>
+            <span className="axis-unit mono">{storageUnit(Math.max(1, ...data.size_series.map((day) => day.size_bytes))).label}</span>
           </div>
           <StorageChart series={data.size_series} />
         </section>
@@ -335,7 +505,7 @@ export function DashboardView({
         <div className="panel-head">
           <div>
             <h3>Server board</h3>
-            <p className="panel-hint">Every job, its last run and its next scheduled run.</p>
+            <p className="panel-hint">Choose a server to see its jobs and recent runs.</p>
           </div>
           <button className="ghost" onClick={() => onNavigate("servers")}>
             Manage servers
@@ -352,51 +522,9 @@ export function DashboardView({
             No source server is registered. Add one to schedule the first backup.
           </EmptyState>
         ) : (
-          <div className="board">
+          <div className="server-cards">
             {data.servers.map((server) => (
-              <div className="board-server" key={server.id}>
-                <div className="board-head">
-                  <span className="row-title">
-                    <strong>{server.name}</strong>
-                    <StatusChip status={serverStatus(server)} />
-                    <span className="tag mono">
-                      {server.engine} {server.version}
-                    </span>
-                  </span>
-                  <span className="row-sub mono">
-                    {server.host}:{server.port}/{server.database}
-                  </span>
-                </div>
-                {server.jobs.length === 0 ? (
-                  <p className="empty small">
-                    No jobs on this server.{" "}
-                    <button className="link" onClick={() => onNavigate("jobs")}>
-                      Create a job
-                    </button>
-                  </p>
-                ) : (
-                  <div className="table-wrap">
-                    <table className="board-table">
-                      <thead>
-                        <tr>
-                          <th>Job</th>
-                          <th>Status</th>
-                          <th>Last run</th>
-                          <th>Size</th>
-                          <th>Duration</th>
-                          <th>Next run</th>
-                          <th>Runner</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {server.jobs.map((job) => (
-                          <JobRow key={job.id} job={job} />
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+              <ServerCard key={server.id} server={server} onOpen={onOpenServer} />
             ))}
           </div>
         )}

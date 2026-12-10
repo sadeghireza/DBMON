@@ -83,9 +83,14 @@ class AgentClient:
             raise AgentHttpError(0, "The start answer has no run id.")
         return int(result["run_id"])
 
-    def report(self, payload: Mapping[str, object]) -> None:
-        """Send the result for one run."""
-        self._call("POST", "/api/agent/report", payload)
+    def report(self, payload: Mapping[str, object]) -> dict:
+        """Send the result for one run and return the cleanup plan."""
+        result = self._call("POST", "/api/agent/report", payload)
+        return result if isinstance(result, dict) else {}
+
+    def cleanup_done(self, run_ids: list[int]) -> None:
+        """Tell the server that the agent host deleted these files."""
+        self._call("POST", "/api/agent/cleanup", {"run_ids": run_ids})
 
 
 __all__ = ["AgentClient", "AgentHttpError"]

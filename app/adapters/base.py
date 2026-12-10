@@ -32,6 +32,7 @@ from app.core.domain import (
 )
 from app.core.errors import ArtifactNotFound, ArtifactTooSmall, DbmonError
 from app.core.health import HealthIssue, HealthReport, check_size
+from app.services.backup_kinds import BackupKind, kinds_for_engine
 
 ProgressCallback = Callable[[int], None]
 
@@ -73,6 +74,10 @@ class EngineAdapter(ABC):
     @abstractmethod
     def capabilities(self) -> Capabilities:
         """Describe the supported backup features."""
+
+    def backup_kinds(self) -> tuple[BackupKind, ...]:
+        """Return the backup kinds this engine declares."""
+        return kinds_for_engine(self.engine)
 
     @abstractmethod
     def backup(
@@ -197,4 +202,11 @@ class StorageAdapter(ABC):
             )
 
 
-__all__ = ["Capabilities", "EngineAdapter", "ProgressCallback", "RestoreOutcome", "StorageAdapter"]
+__all__ = [
+    "BackupKind",
+    "Capabilities",
+    "EngineAdapter",
+    "ProgressCallback",
+    "RestoreOutcome",
+    "StorageAdapter",
+]

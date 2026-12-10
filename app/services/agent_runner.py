@@ -48,6 +48,10 @@ class AgentJob:
     database: str
     username: str
     password: str
+    backup_kind: str = "full"
+    schema_only: bool = False
+    dump_format: str = "custom"
+    parallel_jobs: int = 1
 
 
 def validate_job(data: dict) -> AgentJob:
@@ -75,6 +79,10 @@ def validate_job(data: dict) -> AgentJob:
         database=str(data["database"]),
         username=str(data["username"]),
         password=str(data["password"]),
+        backup_kind=str(data.get("backup_kind", "full")),
+        schema_only=bool(data.get("schema_only", False)),
+        dump_format=str(data.get("dump_format", "custom")),
+        parallel_jobs=int(data.get("parallel_jobs", 1)),
     )
 
 
@@ -89,6 +97,7 @@ def run_assigned_job(
     started = datetime.now(UTC)
     log_path = log_path_for(Path(settings.log_dir), job.name, started)
     manifest: dict[str, object] | None = None
+    storage = None
     outcome: BackupOutcome
     try:
         server = Server(
@@ -107,6 +116,10 @@ def run_assigned_job(
                 server_id=0,
                 schedule_cron="agent",
                 storage_target=job.storage_target,
+                backup_kind=job.backup_kind,
+                schema_only=job.schema_only,
+                dump_format=job.dump_format,
+                parallel_jobs=job.parallel_jobs,
                 enabled=True,
             ),
             server=DatabaseServer(
@@ -138,7 +151,7 @@ def run_assigned_job(
             finished_at=datetime.now(UTC),
             error=f"{type(exc).__name__}: {exc}",
         )
-    client.report(
+    answer = client.report(
         {
             "run_id": run_id,
             "status": outcome.status.value,
@@ -151,6 +164,24 @@ def run_assigned_job(
             "manifest": manifest,
         }
     )
+    deleted: list[int] = []
+    if storage is not None and isinstance(answer.get("cleanup"), list):
+        for item in answer["cleanup"]:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("artifact_name")
+            cleanup_id = item.get("run_id")
+            if not isinstance(name, str) or not isinstance(cleanup_id, int):
+                continue
+            try:
+                storage.delete(name)
+            except (DbmonError, OSError):
+                logger.exception("Agent cleanup failed for %s", name)
+                continue
+            deleted.append(cleanup_id)
+    if deleted:
+        client.cleanup_done(deleted)
+        logger.info("Agent cleanup removed %s old files", len(deleted))
     logger.info("Agent job %s finished with status %s", job.name, outcome.status.value)
 
 

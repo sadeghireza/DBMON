@@ -3,21 +3,42 @@ import {
   ApiError,
   createJob,
   deleteJob,
+  duplicateJob,
   fetchAgents,
+  fetchBackupKinds,
   fetchDestinations,
   fetchJobs,
+  fetchRetentionPlan,
+  fetchRetentionPreview,
   fetchSchedulePreview,
   fetchServers,
   runJobNow,
   updateJob,
+  validateJob,
   type Agent,
+  type BackupKind,
   type Destination,
   type Job,
   type JobInput,
+  type JobValidation,
+  type RetentionPlan,
+  type RetentionPreview,
   type Server,
 } from "./api";
+import { formatBytes, formatTime } from "./format";
+import { StatusChip } from "./ui";
 
 type Editor<T> = { mode: "closed" } | { mode: "new" } | { mode: "edit"; row: T };
+
+const STEPS = [
+  "Database target",
+  "Backup kind",
+  "Schedule",
+  "Storage",
+  "Retention",
+  "Notifications",
+  "Review",
+];
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -56,26 +77,59 @@ interface JobFormState {
   name: string;
   server_id: string;
   agent_id: string;
+  backup_kind: string;
+  parent_job_id: string;
+  schema_only: boolean;
+  dump_format: string;
+  parallel_jobs: string;
   schedule_cron: string;
   timezone: string;
   storage_target: string;
   remote_destination_id: string;
   retention_days: string;
   retention_copies: string;
+  keep_daily: string;
+  keep_weekly: string;
+  keep_monthly: string;
+  keep_yearly: string;
+  size_cap_gb: string;
+  remote_retention_days: string;
+  remote_retention_copies: string;
+  remote_keep_daily: string;
+  remote_keep_weekly: string;
+  remote_keep_monthly: string;
+  remote_keep_yearly: string;
   enabled: boolean;
 }
 
 function emptyJob(servers: Server[], destinations: Destination[]): JobFormState {
+  const pick = servers.find((server) => server.engine === "postgresql") ?? servers[0];
   return {
     name: "",
-    server_id: servers[0] ? String(servers[0].id) : "",
+    server_id: pick ? String(pick.id) : "",
     agent_id: "",
+    backup_kind: "full",
+    parent_job_id: "",
+    schema_only: false,
+    dump_format: "custom",
+    parallel_jobs: "1",
     schedule_cron: "0 2 * * *",
     timezone: "Asia/Tehran",
     storage_target: destinations.find((row) => row.kind === "local")?.path ?? "",
     remote_destination_id: "",
     retention_days: "30",
     retention_copies: "7",
+    keep_daily: "7",
+    keep_weekly: "4",
+    keep_monthly: "12",
+    keep_yearly: "4",
+    size_cap_gb: "0",
+    remote_retention_days: "30",
+    remote_retention_copies: "7",
+    remote_keep_daily: "7",
+    remote_keep_weekly: "4",
+    remote_keep_monthly: "12",
+    remote_keep_yearly: "4",
     enabled: true,
   };
 }
@@ -85,21 +139,43 @@ function jobFormState(row: Job): JobFormState {
     name: row.name,
     server_id: String(row.server_id),
     agent_id: row.agent_id ? String(row.agent_id) : "",
+    backup_kind: row.backup_kind,
+    parent_job_id: row.parent_job_id ? String(row.parent_job_id) : "",
+    schema_only: row.schema_only,
+    dump_format: row.dump_format,
+    parallel_jobs: String(row.parallel_jobs),
     schedule_cron: row.schedule_cron,
     timezone: row.timezone,
     storage_target: row.storage_target,
     remote_destination_id: row.remote_destination_id ? String(row.remote_destination_id) : "",
     retention_days: String(row.retention_days),
     retention_copies: String(row.retention_copies),
+    keep_daily: String(row.keep_daily),
+    keep_weekly: String(row.keep_weekly),
+    keep_monthly: String(row.keep_monthly),
+    keep_yearly: String(row.keep_yearly),
+    size_cap_gb: String(row.size_cap_gb),
+    remote_retention_days: String(row.remote_retention_days),
+    remote_retention_copies: String(row.remote_retention_copies),
+    remote_keep_daily: String(row.remote_keep_daily),
+    remote_keep_weekly: String(row.remote_keep_weekly),
+    remote_keep_monthly: String(row.remote_keep_monthly),
+    remote_keep_yearly: String(row.remote_keep_yearly),
     enabled: row.enabled,
   };
 }
 
-function toJobInput(form: JobFormState, original: Job | null): JobInput {
+function toJobInput(form: JobFormState): JobInput {
+  const directory = form.backup_kind === "directory";
   return {
     name: form.name.trim(),
     server_id: Number(form.server_id),
     agent_id: form.agent_id ? Number(form.agent_id) : null,
+    backup_kind: form.backup_kind,
+    parent_job_id: form.parent_job_id ? Number(form.parent_job_id) : null,
+    schema_only: form.schema_only,
+    dump_format: directory ? "directory" : form.dump_format,
+    parallel_jobs: Number(form.parallel_jobs) || 1,
     schedule_cron: form.schedule_cron.trim(),
     timezone: form.timezone.trim(),
     storage_target: form.storage_target.trim(),
@@ -108,9 +184,17 @@ function toJobInput(form: JobFormState, original: Job | null): JobInput {
       : null,
     retention_days: Number(form.retention_days),
     retention_copies: Number(form.retention_copies),
-    keep_daily: original?.keep_daily ?? 7,
-    keep_weekly: original?.keep_weekly ?? 4,
-    keep_monthly: original?.keep_monthly ?? 12,
+    keep_daily: Number(form.keep_daily),
+    keep_weekly: Number(form.keep_weekly),
+    keep_monthly: Number(form.keep_monthly),
+    keep_yearly: Number(form.keep_yearly),
+    size_cap_gb: Number(form.size_cap_gb),
+    remote_retention_days: Number(form.remote_retention_days),
+    remote_retention_copies: Number(form.remote_retention_copies),
+    remote_keep_daily: Number(form.remote_keep_daily),
+    remote_keep_weekly: Number(form.remote_keep_weekly),
+    remote_keep_monthly: Number(form.remote_keep_monthly),
+    remote_keep_yearly: Number(form.remote_keep_yearly),
     enabled: form.enabled,
   };
 }
@@ -121,14 +205,135 @@ function formatRun(moment: string, timezone: string): string {
     weekday: "short",
     day: "2-digit",
     month: "short",
-    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
+function ScheduleBuilder({
+  cron,
+  onCron,
+}: {
+  cron: string;
+  onCron: (value: string) => void;
+}) {
+  const [mode, setMode] = useState("daily");
+  const [hours, setHours] = useState("6");
+  const [time, setTime] = useState("02:00");
+  const [day, setDay] = useState("1");
+  const [monthDay, setMonthDay] = useState("1");
+  const apply = (nextMode = mode) => {
+    const [hour, minute] = time.split(":").map(Number);
+    if (nextMode === "hours") {
+      onCron(`0 */${Math.max(1, Number(hours) || 1)} * * *`);
+    } else if (nextMode === "weekly") {
+      onCron(`${minute || 0} ${hour || 0} * * ${day}`);
+    } else if (nextMode === "monthly") {
+      onCron(`${minute || 0} ${hour || 0} ${monthDay} * *`);
+    } else {
+      onCron(`${minute || 0} ${hour || 0} * * *`);
+    }
+  };
+  return (
+    <div className="builder">
+      <select
+        value={mode}
+        onChange={(event) => {
+          setMode(event.target.value);
+          apply(event.target.value);
+        }}
+      >
+        <option value="hours">Every N hours</option>
+        <option value="daily">Daily at HH:MM</option>
+        <option value="weekly">Weekly on a day</option>
+        <option value="monthly">Monthly on a day</option>
+      </select>
+      {mode === "hours" ? (
+        <input
+          inputMode="numeric"
+          value={hours}
+          onChange={(event) => setHours(event.target.value)}
+          onBlur={() => apply()}
+          aria-label="Hours"
+        />
+      ) : (
+        <input
+          type="time"
+          value={time}
+          onChange={(event) => {
+            setTime(event.target.value);
+            apply();
+          }}
+          aria-label="Time"
+        />
+      )}
+      {mode === "weekly" && (
+        <select value={day} onChange={(event) => setDay(event.target.value)}>
+          {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map(
+            (label, index) => (
+              <option key={label} value={index}>
+                {label}
+              </option>
+            ),
+          )}
+        </select>
+      )}
+      {mode === "monthly" && (
+        <input
+          inputMode="numeric"
+          value={monthDay}
+          onChange={(event) => setMonthDay(event.target.value)}
+          aria-label="Day of month"
+        />
+      )}
+      <button type="button" className="ghost" onClick={() => apply()}>
+        Write cron
+      </button>
+      <span className="mono hint">{cron}</span>
+    </div>
+  );
+}
+
+function Review({ form, kinds }: { form: JobFormState; kinds: BackupKind[] }) {
+  const kind = kinds.find((item) => item.key === form.backup_kind);
+  return (
+    <div className="review">
+      <div>
+        <span className="kpi-label">Job</span>
+        <strong>{form.name}</strong>
+      </div>
+      <div>
+        <span className="kpi-label">Backup kind</span>
+        <span>{kind?.label ?? form.backup_kind}</span>
+      </div>
+      <div>
+        <span className="kpi-label">Schedule</span>
+        <span className="mono">
+          {form.schedule_cron} · {form.timezone}
+        </span>
+      </div>
+      <div>
+        <span className="kpi-label">Storage</span>
+        <span className="mono">{form.storage_target}</span>
+      </div>
+      <div>
+        <span className="kpi-label">Retention</span>
+        <span>
+          {form.retention_days} days · {form.retention_copies} copies · GFS {form.keep_daily}/
+          {form.keep_weekly}/{form.keep_monthly}/{form.keep_yearly}
+        </span>
+      </div>
+      <div>
+        <span className="kpi-label">Size cap</span>
+        <span>{Number(form.size_cap_gb) > 0 ? `${form.size_cap_gb} GB` : "none"}</span>
+      </div>
+    </div>
+  );
+}
+
 function JobEditor({
   editor,
+  jobs,
   servers,
   destinations,
   agents,
@@ -136,6 +341,7 @@ function JobEditor({
   onSaved,
 }: {
   editor: Editor<Job>;
+  jobs: Job[];
   servers: Server[];
   destinations: Destination[];
   agents: Agent[];
@@ -146,26 +352,42 @@ function JobEditor({
   const [form, setForm] = useState<JobFormState>(
     row ? jobFormState(row) : emptyJob(servers, destinations),
   );
+  const [step, setStep] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<string[]>([]);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [kinds, setKinds] = useState<BackupKind[]>([]);
+  const [validation, setValidation] = useState<JobValidation | null>(null);
+  const [plan, setPlan] = useState<RetentionPlan | null>(null);
 
   useEffect(() => {
     setForm(row ? jobFormState(row) : emptyJob(servers, destinations));
     setErrors({});
   }, [row, servers, destinations]);
 
+  const selectedServer = servers.find((server) => String(server.id) === form.server_id);
+  const engine = selectedServer?.engine ?? "postgresql";
+
+  useEffect(() => {
+    fetchBackupKinds(engine)
+      .then((rows) => {
+        setKinds(rows);
+        if (rows.length && !rows.some((item) => item.key === form.backup_kind)) {
+          set("backup_kind", rows[0].key);
+        }
+      })
+      .catch((reason: unknown) => setPreviewError(messageOf(reason)));
+  }, [engine]);
+
   useEffect(() => {
     const cron = form.schedule_cron.trim();
-    const timezone = form.timezone.trim();
-    if (!cron || !timezone) {
+    if (!cron || !form.timezone) {
       setPreview([]);
-      setPreviewError(null);
       return;
     }
     const timer = window.setTimeout(() => {
-      fetchSchedulePreview(cron, timezone)
+      fetchSchedulePreview(cron, form.timezone)
         .then((result) => {
           setPreview(result.next_runs);
           setPreviewError(null);
@@ -178,19 +400,35 @@ function JobEditor({
     return () => window.clearTimeout(timer);
   }, [form.schedule_cron, form.timezone]);
 
-  const selectedServer = servers.find((server) => String(server.id) === form.server_id);
+  useEffect(() => {
+    if (!row) {
+      setPlan(null);
+      return;
+    }
+    fetchRetentionPlan(row.id).then(setPlan).catch(() => setPlan(null));
+  }, [row]);
 
   const set = <K extends keyof JobFormState>(key: K, value: JobFormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
+
+  const kind = kinds.find((item) => item.key === form.backup_kind);
+  const reviewed = editor.mode === "new" && step === STEPS.length - 1;
 
   const submit = async () => {
     setBusy(true);
     setErrors({});
     try {
+      const input = toJobInput(form);
+      const result = await validateJob(input);
+      setValidation(result);
+      if (!result.ok) {
+        setErrors(result.errors);
+        return;
+      }
       if (row) {
-        await updateJob(row.id, toJobInput(form, row));
+        await updateJob(row.id, input);
       } else {
-        await createJob(toJobInput(form, null));
+        await createJob(input);
       }
       onSaved();
       onClose();
@@ -201,9 +439,371 @@ function JobEditor({
     }
   };
 
+  const field = (key: keyof JobFormState, errorKey = key) => errors[errorKey as string];
+
+  const stepContent = (index: number) => {
+    if (index === 0) {
+      return (
+        <div className="grid">
+          <Field label="Name" hint="For example nightly-pg-main." error={field("name")} wide>
+            <input value={form.name} onChange={(event) => set("name", event.target.value)} />
+          </Field>
+          <Field label="Server" error={field("server_id")}>
+            <select value={form.server_id} onChange={(event) => set("server_id", event.target.value)}>
+              {servers.map((server) => (
+                <option key={server.id} value={server.id}>
+                  {server.name} · {server.engine} {server.version}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Run by" hint="Server scheduler, or one paired agent." error={field("agent_id")}>
+            <select value={form.agent_id} onChange={(event) => set("agent_id", event.target.value)}>
+              <option value="">DBMON server scheduler</option>
+              {agents
+                .filter((agent) => !agent.revoked)
+                .map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name}
+                  </option>
+                ))}
+            </select>
+          </Field>
+          <Field label="Database" hint="From the selected server." wide>
+            <input className="mono" value={selectedServer?.database ?? ""} readOnly />
+          </Field>
+        </div>
+      );
+    }
+    if (index === 1) {
+      return (
+        <div className="grid">
+          <div className="kind-grid wide">
+            {kinds.map((item) => (
+              <button
+                type="button"
+                key={item.key}
+                className={form.backup_kind === item.key ? "kind-card active" : "kind-card"}
+                disabled={!item.implemented}
+                onClick={() => {
+                  set("backup_kind", item.key);
+                  if (item.key === "directory") {
+                    set("dump_format", "directory");
+                  }
+                  if (item.requires_full && !form.parent_job_id) {
+                    const parent = jobs.find(
+                      (job) => job.server_id === Number(form.server_id) && job.backup_kind === "full",
+                    );
+                    if (parent) {
+                      set("parent_job_id", String(parent.id));
+                    }
+                  }
+                }}
+              >
+                <span className="row-title">
+                  <strong>{item.label}</strong>
+                  {!item.implemented && <span className="tag">next piece</span>}
+                </span>
+                <span className="row-sub">{item.description}</span>
+                <span className="row-sub">
+                  {item.requires_full ? "Needs a successful full backup." : "Starts a new chain."}
+                </span>
+              </button>
+            ))}
+          </div>
+          {kind?.requires_full && (
+            <Field
+              label="Parent full job"
+              hint="The full backup this chain piece depends on."
+              error={field("parent_job_id")}
+              wide
+            >
+              <select
+                value={form.parent_job_id}
+                onChange={(event) => set("parent_job_id", event.target.value)}
+              >
+                <option value="">Choose a full job</option>
+                {jobs
+                  .filter(
+                    (job) =>
+                      job.server_id === Number(form.server_id) &&
+                      (job.backup_kind === "full" || job.backup_kind === "level0"),
+                  )
+                  .map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {job.name} · {job.kind_label}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          )}
+          {(form.backup_kind === "full" || form.backup_kind === "directory") && (
+            <>
+              {form.backup_kind === "full" && (
+                <Field label="Format" hint="Directory format uses parallel workers.">
+                  <select
+                    value={form.dump_format}
+                    onChange={(event) => set("dump_format", event.target.value)}
+                  >
+                    <option value="custom">Custom · one file</option>
+                    <option value="directory">Directory · parallel</option>
+                  </select>
+                </Field>
+              )}
+              {(form.backup_kind === "directory" || form.dump_format === "directory") && (
+                <Field label="Parallel jobs" hint="1 to 16 pg_dump workers." error={field("parallel_jobs")}>
+                  <input
+                    inputMode="numeric"
+                    value={form.parallel_jobs}
+                    onChange={(event) => set("parallel_jobs", event.target.value)}
+                  />
+                </Field>
+              )}
+              <Field label="Schema only" hint="No row data. Small and fast.">
+                <input
+                  type="checkbox"
+                  checked={form.schema_only}
+                  onChange={(event) => set("schema_only", event.target.checked)}
+                />
+              </Field>
+            </>
+          )}
+          {form.backup_kind === "schema" && (
+            <Field label="Schema only" wide>
+              <input type="checkbox" checked readOnly />
+            </Field>
+          )}
+        </div>
+      );
+    }
+    if (index === 2) {
+      return (
+        <div className="grid">
+          <Field label="Plain-language builder" wide>
+            <ScheduleBuilder cron={form.schedule_cron} onCron={(value) => set("schedule_cron", value)} />
+          </Field>
+          <Field label="Cron" hint="Five fields, in the job timezone." error={field("schedule_cron")}>
+            <input
+              className="mono"
+              value={form.schedule_cron}
+              onChange={(event) => set("schedule_cron", event.target.value)}
+            />
+          </Field>
+          <Field label="Timezone" hint="For example Asia/Tehran." error={field("timezone")}>
+            <input value={form.timezone} onChange={(event) => set("timezone", event.target.value)} />
+          </Field>
+          <Field label="Next five runs" wide>
+            {previewError ? (
+              <span className="field-error">{previewError}</span>
+            ) : preview.length === 0 ? (
+              <span className="hint">No valid schedule yet.</span>
+            ) : (
+              <ul className="preview">
+                {preview.slice(0, 5).map((moment) => (
+                  <li key={moment} className="mono">
+                    {formatRun(moment, form.timezone)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Field>
+        </div>
+      );
+    }
+    if (index === 3) {
+      return (
+        <div className="grid">
+          <Field
+            label="Destination"
+            hint="Local directory on the DBMON host, or on the agent host."
+            error={field("storage_target")}
+            wide
+          >
+            <input
+              className="mono"
+              value={form.storage_target}
+              onChange={(event) => set("storage_target", event.target.value)}
+            />
+          </Field>
+          <Field label="Second destination" hint="It keeps its own retention." error={field("remote_destination_id")} wide>
+            <select
+              value={form.remote_destination_id}
+              onChange={(event) => set("remote_destination_id", event.target.value)}
+            >
+              <option value="">No remote copy</option>
+              {destinations.map((destination) => (
+                <option key={destination.id} value={destination.id}>
+                  {destination.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      );
+    }
+    if (index === 4) {
+      return (
+        <div className="stack">
+          <div className="grid">
+            <Field label="Keep days" error={field("retention_days")}>
+              <input
+                inputMode="numeric"
+                value={form.retention_days}
+                onChange={(event) => set("retention_days", event.target.value)}
+              />
+            </Field>
+            <Field label="Keep at least copies" error={field("retention_copies")}>
+              <input
+                inputMode="numeric"
+                value={form.retention_copies}
+                onChange={(event) => set("retention_copies", event.target.value)}
+              />
+            </Field>
+            <Field label="Daily" error={field("keep_daily")}>
+              <input
+                inputMode="numeric"
+                value={form.keep_daily}
+                onChange={(event) => set("keep_daily", event.target.value)}
+              />
+            </Field>
+            <Field label="Weekly">
+              <input
+                inputMode="numeric"
+                value={form.keep_weekly}
+                onChange={(event) => set("keep_weekly", event.target.value)}
+              />
+            </Field>
+            <Field label="Monthly">
+              <input
+                inputMode="numeric"
+                value={form.keep_monthly}
+                onChange={(event) => set("keep_monthly", event.target.value)}
+              />
+            </Field>
+            <Field label="Yearly">
+              <input
+                inputMode="numeric"
+                value={form.keep_yearly}
+                onChange={(event) => set("keep_yearly", event.target.value)}
+              />
+            </Field>
+            <Field label="Total size cap (GB)" hint="0 means no cap." wide>
+              <input
+                inputMode="decimal"
+                value={form.size_cap_gb}
+                onChange={(event) => set("size_cap_gb", event.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="rule-box">
+            <strong>Chain rule</strong>
+            <p>
+              A full backup is never deleted while a retained differential or log piece needs it.
+              The policy keeps at most {form.keep_daily} daily, {form.keep_weekly} weekly,{" "}
+              {form.keep_monthly} monthly and {form.keep_yearly} yearly files, plus{" "}
+              {form.retention_copies} copies and {form.retention_days} days.
+            </p>
+            {plan && (
+              <p className="mono">
+                Now: {plan.files_kept} files kept · {plan.files_to_delete} to delete ·{" "}
+                {formatBytes(plan.bytes_to_delete)} free
+              </p>
+            )}
+          </div>
+          {form.remote_destination_id && (
+            <div className="grid">
+              <Field label="Second destination days">
+                <input
+                  inputMode="numeric"
+                  value={form.remote_retention_days}
+                  onChange={(event) => set("remote_retention_days", event.target.value)}
+                />
+              </Field>
+              <Field label="Second destination copies">
+                <input
+                  inputMode="numeric"
+                  value={form.remote_retention_copies}
+                  onChange={(event) => set("remote_retention_copies", event.target.value)}
+                />
+              </Field>
+              <Field label="Remote daily">
+                <input
+                  inputMode="numeric"
+                  value={form.remote_keep_daily}
+                  onChange={(event) => set("remote_keep_daily", event.target.value)}
+                />
+              </Field>
+              <Field label="Remote weekly">
+                <input
+                  inputMode="numeric"
+                  value={form.remote_keep_weekly}
+                  onChange={(event) => set("remote_keep_weekly", event.target.value)}
+                />
+              </Field>
+              <Field label="Remote monthly">
+                <input
+                  inputMode="numeric"
+                  value={form.remote_keep_monthly}
+                  onChange={(event) => set("remote_keep_monthly", event.target.value)}
+                />
+              </Field>
+              <Field label="Remote yearly">
+                <input
+                  inputMode="numeric"
+                  value={form.remote_keep_yearly}
+                  onChange={(event) => set("remote_keep_yearly", event.target.value)}
+                />
+              </Field>
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (index === 5) {
+      return (
+        <div className="grid">
+          <Field label="Enabled" hint="The scheduler runs this job at its cron time." wide>
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(event) => set("enabled", event.target.checked)}
+            />
+          </Field>
+          <div className="rule-box wide">
+            <strong>Notifications</strong>
+            <p>
+              Failures go to every channel enabled in Settings → Alerts: Telegram, email,
+              webhook and SMS. A missed run and a low storage destination use the same path.
+            </p>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="stack">
+        <Review form={form} kinds={kinds} />
+        {validation && (
+          <div className="checks">
+            {validation.checks.map((check) => (
+              <div key={check.name} className="check">
+                <span className={`dot ${check.ok ? "ok" : "down"}`} />
+                <strong>{check.name}</strong>
+                <span className="row-sub">{check.detail}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {Object.keys(errors).length > 0 && (
+          <p className="error">Fix the marked fields before you save.</p>
+        )}
+      </div>
+    );
+  };
+
+  const allSteps = editor.mode === "edit";
   return (
     <form
-      className="editor"
+      className="editor wizard"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -216,122 +816,114 @@ function JobEditor({
         </button>
       </div>
       {errors.form && <p className="error">{errors.form}</p>}
-      <div className="grid">
-        <Field label="Name" hint="For example nightly-pg-main." error={errors.name} wide>
-          <input value={form.name} onChange={(event) => set("name", event.target.value)} />
-        </Field>
-        <Field label="Server" error={errors.server_id}>
-          <select value={form.server_id} onChange={(event) => set("server_id", event.target.value)}>
-            {servers.map((server) => (
-              <option key={server.id} value={server.id}>
-                {server.name}
-              </option>
+      {allSteps ? (
+        <div className="stack">
+          {STEPS.map((label, index) => (
+            <section key={label} className="wizard-section">
+              <h3>
+                {index + 1}. {label}
+              </h3>
+              {stepContent(index)}
+            </section>
+          ))}
+        </div>
+      ) : (
+        <>
+          <ol className="stepper">
+            {STEPS.map((label, index) => (
+              <li
+                key={label}
+                className={index === step ? "active" : index < step ? "done" : ""}
+                onClick={() => setStep(index)}
+              >
+                <span className="mono">{index + 1}</span>
+                {label}
+              </li>
             ))}
-          </select>
-        </Field>
-        <Field
-          label="Run by"
-          hint="The server scheduler, or one paired agent."
-          error={errors.agent_id}
-          wide
-        >
-          <select value={form.agent_id} onChange={(event) => set("agent_id", event.target.value)}>
-            <option value="">DBMON server scheduler</option>
-            {agents
-              .filter((agent) => !agent.revoked)
-              .map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-          </select>
-        </Field>
-        <Field label="Database" hint="From the selected server." wide>
-          <input
-            className="mono"
-            value={selectedServer?.database ?? ""}
-            readOnly
-            aria-readonly="true"
-          />
-        </Field>
-        <Field label="Schedule" hint="Five cron fields, in the job timezone." error={errors.schedule_cron}>
-          <input
-            className="mono"
-            value={form.schedule_cron}
-            onChange={(event) => set("schedule_cron", event.target.value)}
-          />
-        </Field>
-        <Field label="Timezone" hint="For example Asia/Tehran." error={errors.timezone}>
-          <input value={form.timezone} onChange={(event) => set("timezone", event.target.value)} />
-        </Field>
-        <Field label="Next three runs" wide>
-          {previewError ? (
-            <span className="field-error">{previewError}</span>
-          ) : preview.length === 0 ? (
-            <span className="hint">No valid schedule yet.</span>
-          ) : (
-            <ul className="preview">
-              {preview.map((moment) => (
-                <li key={moment} className="mono">
-                  {formatRun(moment, form.timezone)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Field>
-        <Field label="Retention days" error={errors.retention_days}>
-          <input
-            inputMode="numeric"
-            value={form.retention_days}
-            onChange={(event) => set("retention_days", event.target.value)}
-          />
-        </Field>
-        <Field label="Retention copies" error={errors.retention_copies}>
-          <input
-            inputMode="numeric"
-            value={form.retention_copies}
-            onChange={(event) => set("retention_copies", event.target.value)}
-          />
-        </Field>
-        <Field
-          label="Destination"
-          hint="Local directory on the DBMON host, for example /var/lib/dbmon/backups."
-          error={errors.storage_target}
-          wide
-        >
-          <input
-            className="mono"
-            value={form.storage_target}
-            onChange={(event) => set("storage_target", event.target.value)}
-          />
-        </Field>
-        <Field label="Second destination" error={errors.remote_destination_id} wide>
-          <select
-            value={form.remote_destination_id}
-            onChange={(event) => set("remote_destination_id", event.target.value)}
-          >
-            <option value="">No remote copy</option>
-            {destinations.map((destination) => (
-              <option key={destination.id} value={destination.id}>
-                {destination.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Enabled">
-          <input
-            type="checkbox"
-            checked={form.enabled}
-            onChange={(event) => set("enabled", event.target.checked)}
-          />
-        </Field>
-      </div>
+          </ol>
+          <section className="wizard-section">{stepContent(step)}</section>
+        </>
+      )}
       <div className="editor-actions">
-        <button type="submit" className="primary" disabled={busy}>
-          {busy ? "Saving…" : row ? "Save changes" : "Create job"}
-        </button>
+        {!allSteps && step > 0 && (
+          <button type="button" className="ghost" onClick={() => setStep(step - 1)}>
+            Back
+          </button>
+        )}
+        {!allSteps && step < STEPS.length - 1 && (
+          <button type="button" className="primary" onClick={() => setStep(step + 1)}>
+            Next
+          </button>
+        )}
+        {(allSteps || reviewed) && (
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? "Saving…" : row ? "Save changes" : "Validate and save"}
+          </button>
+        )}
       </div>
     </form>
+  );
+}
+
+function CleanupPreview({
+  row,
+  onClose,
+}: {
+  row: Job;
+  onClose: () => void;
+}) {
+  const [data, setData] = useState<RetentionPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    fetchRetentionPreview(row.id)
+      .then(setData)
+      .catch((reason: unknown) => setError(messageOf(reason)));
+  }, [row.id]);
+  return (
+    <div className="busy-overlay" role="dialog" aria-label="Cleanup preview" onClick={onClose}>
+      <div className="busy-card preview-card" onClick={(event) => event.stopPropagation()}>
+        <h3>Cleanup preview · {row.name}</h3>
+        {error && <p className="error">{error}</p>}
+        {!data && !error && <p className="hint">Reading the policy…</p>}
+        {data && (
+          <>
+            <p className="panel-hint">
+              This is a dry run. No file is deleted. It would free {formatBytes(data.bytes_freed)}.
+            </p>
+            {data.files.length === 0 ? (
+              <p className="empty">No file matches the delete rule now.</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Size</th>
+                      <th>File</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.files.map((file) => (
+                      <tr key={file.run_id}>
+                        <td className="mono">{formatTime(file.finished_at)}</td>
+                        <td className="mono">{formatBytes(file.size_bytes)}</td>
+                        <td className="mono">{file.artifact_path.split("/").pop()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {data.skipped.length > 0 && (
+              <p className="hint">Kept: {data.skipped.join(" · ")}</p>
+            )}
+          </>
+        )}
+        <button type="button" className="ghost" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -344,6 +936,7 @@ export function JobsTab() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<number | null>(null);
+  const [previewFor, setPreviewFor] = useState<Job | null>(null);
 
   const load = () => {
     Promise.all([fetchJobs(), fetchServers(), fetchDestinations(), fetchAgents()])
@@ -381,11 +974,22 @@ export function JobsTab() {
     try {
       const result = await runJobNow(row.id);
       setNotice(`Run ${result.id} of ${row.name} finished with status ${result.status}.`);
+      load();
     } catch (failure) {
       const errors = fieldErrorsOf(failure);
       setError(errors.job ?? errors.form ?? "Run failed.");
     } finally {
       setRunningId(null);
+    }
+  };
+
+  const duplicate = async (row: Job) => {
+    try {
+      await duplicateJob(row.id);
+      setNotice(`${row.name} duplicated as a disabled draft.`);
+      load();
+    } catch (failure) {
+      setError(messageOf(failure));
     }
   };
 
@@ -403,17 +1007,16 @@ export function JobsTab() {
           </button>
         </div>
         <p className="panel-hint">
-          The scheduler runs enabled jobs at their cron time. Use Run now to start one by hand.
+          A job is one target, one backup kind and one retention policy. The chain rule keeps a
+          parent full while a child still needs it.
         </p>
         {servers.length === 0 && (
-          <p className="empty">Add a server on the Settings screen first.</p>
+          <p className="empty">Add a server on the Servers screen first.</p>
         )}
         {error && <p className="error">{error}</p>}
         {notice && <p className="notice">{notice}</p>}
         {jobs.length === 0 ? (
-          <p className="empty">
-            No jobs yet. Create the first job to schedule a backup.
-          </p>
+          <p className="empty">No jobs yet. Create the first job to schedule a backup.</p>
         ) : (
           <ul className="rows">
             {jobs.map((row) => (
@@ -421,25 +1024,37 @@ export function JobsTab() {
                 <div className="row-main">
                   <div className="row-title">
                     <strong>{row.name}</strong>
-                    <span className={row.enabled ? "pill ok" : "pill warn"}>
-                      {row.enabled ? "enabled" : "disabled"}
-                    </span>
+                    <StatusChip status={row.enabled ? "enabled" : "disabled"} />
+                    <span className="tag">{row.kind_label || row.backup_kind}</span>
+                    {!row.runnable && <span className="tag">chain waiting</span>}
                   </div>
                   <p className="row-meta">
                     {row.server_name || `server ${row.server_id}`} · {row.server_database} ·{" "}
                     <span className="mono">{row.schedule_cron}</span> ({row.timezone}) ·{" "}
-                    {row.agent_name ? `run by agent ${row.agent_name}` : "run by server"}
+                    {row.agent_name ? `agent ${row.agent_name}` : "server"}
                   </p>
                   <p className="row-meta mono">{row.storage_target}</p>
+                  {row.parent_name && (
+                    <p className="row-meta">Chain: needs full {row.parent_name}</p>
+                  )}
+                  {!row.runnable && row.chain_reason && (
+                    <p className="field-error">{row.chain_reason}</p>
+                  )}
                 </div>
                 <div className="row-actions">
                   <button
                     className="ghost"
                     onClick={() => void run(row)}
-                    disabled={runningId === row.id || row.agent_id !== null}
-                    title={row.agent_id ? "This job runs on its agent." : undefined}
+                    disabled={runningId === row.id || row.agent_id !== null || !row.runnable}
+                    title={row.chain_reason || (row.agent_id ? "This job runs on its agent." : "")}
                   >
                     {runningId === row.id ? "Running…" : "Run now"}
+                  </button>
+                  <button className="ghost" onClick={() => setPreviewFor(row)}>
+                    Cleanup preview
+                  </button>
+                  <button className="ghost" onClick={() => void duplicate(row)}>
+                    Duplicate
                   </button>
                   <button className="ghost" onClick={() => setEditor({ mode: "edit", row })}>
                     Edit
@@ -453,13 +1068,9 @@ export function JobsTab() {
           </ul>
         )}
       </section>
+      {previewFor && <CleanupPreview row={previewFor} onClose={() => setPreviewFor(null)} />}
       {runningId !== null && (
-        <div
-          className="busy-overlay"
-          role="alertdialog"
-          aria-busy="true"
-          aria-label="Starting a backup run"
-        >
+        <div className="busy-overlay" role="alertdialog" aria-busy="true" aria-label="Starting a backup run">
           <div className="busy-card">
             <span className="spinner" aria-hidden="true" />
             <p>Starting a backup run…</p>
@@ -471,6 +1082,7 @@ export function JobsTab() {
         <JobEditor
           key={editor.mode === "edit" ? editor.row.id : "new"}
           editor={editor}
+          jobs={jobs}
           servers={servers}
           destinations={destinations}
           agents={agents}

@@ -81,6 +81,10 @@ def _monthly_key(run: RunSnapshot, zone: ZoneInfo) -> BucketKey:
     return (local.year, local.month)
 
 
+def _yearly_key(run: RunSnapshot, zone: ZoneInfo) -> BucketKey:
+    return (_local_finish(run, zone).year,)
+
+
 def _keep_newest_per_bucket(
     successful: Sequence[RunSnapshot],
     key: Callable[[RunSnapshot, ZoneInfo], BucketKey],
@@ -103,15 +107,19 @@ def _keep_newest_per_bucket(
 def select_for_bucket_deletion(
     runs: Sequence[RunSnapshot],
     policy: BucketRetentionPolicy,
+    now: datetime | None = None,
 ) -> list[RunSnapshot]:
-    """Return successful runs that no daily, weekly or monthly bucket keeps.
+    """Return successful runs that no retention rule keeps.
 
-    Only successful runs are candidates. For each enabled bucket the newest
-    run is kept. The result is ordered oldest first.
+    The newest run in each daily, weekly, monthly and yearly bucket is kept.
+    The newest ``keep_copies`` runs and every run younger than ``keep_days``
+    are always kept. Held runs are never candidates.
     """
     zone = ZoneInfo(policy.timezone)
     successful = [
-        run for run in runs if run.status in KEEP_STATUSES and run.finished_at is not None
+        run
+        for run in runs
+        if run.status in KEEP_STATUSES and run.finished_at is not None and not run.held
     ]
     successful.sort(
         key=lambda run: _local_finish(run, zone),
@@ -121,6 +129,17 @@ def select_for_bucket_deletion(
     protected |= _keep_newest_per_bucket(successful, _daily_key, policy.keep_daily, zone)
     protected |= _keep_newest_per_bucket(successful, _weekly_key, policy.keep_weekly, zone)
     protected |= _keep_newest_per_bucket(successful, _monthly_key, policy.keep_monthly, zone)
+    protected |= _keep_newest_per_bucket(successful, _yearly_key, policy.keep_yearly, zone)
+    if policy.keep_copies:
+        protected |= {run.run_id for run in successful[: policy.keep_copies]}
+    if policy.keep_days:
+        cutoff = (now or datetime.now(UTC)) - timedelta(days=policy.keep_days)
+        for run in successful:
+            moment = run.finished_at
+            if moment is not None:
+                moment = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
+                if moment >= cutoff:
+                    protected.add(run.run_id)
     expired = [run for run in successful if run.run_id not in protected]
     expired.sort(key=lambda run: _local_finish(run, zone))
     return expired

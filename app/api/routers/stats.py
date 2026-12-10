@@ -98,6 +98,12 @@ def dashboard(session: Session = Depends(get_session)) -> DashboardRead:
     total_size = sum(
         run.size_bytes or 0 for run in latest_success.values()
     )
+    archived_size = sum(
+        run.size_bytes or 0
+        for run in runs
+        if run.status in SUCCESS or run.status == "expired"
+    )
+    held_size = sum(run.size_bytes or 0 for run in runs if run.held)
 
     # 14 days of run counts, oldest first.
     run_days: list[DashboardDayRuns] = []
@@ -220,6 +226,8 @@ def dashboard(session: Session = Depends(get_session)) -> DashboardRead:
             runs_today=runs_today,
             success_rate_7d=rate,
             total_size_bytes=total_size,
+            archived_size_bytes=archived_size,
+            held_size_bytes=held_size,
             last_failure_at=_utc(last_failure.started_at) if last_failure else None,
             last_failure_job=(
                 job_names.get(last_failure.job_id, "") if last_failure else ""

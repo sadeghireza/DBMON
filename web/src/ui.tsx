@@ -106,8 +106,16 @@ const OK = new Set([
   "enabled",
   "healthy",
 ]);
-const DOWN = new Set(["failed", "timed_out", "error", "revoked", "down", "expired"]);
-const WARN = new Set(["pending", "warn", "stale", "waiting", "not_set", "not set", "missing"]);
+const DOWN = new Set(["failed", "timed_out", "error", "revoked", "down"]);
+const WARN = new Set([
+  "pending",
+  "warn",
+  "stale",
+  "waiting",
+  "not_set",
+  "not set",
+  "missing",
+]);
 const INFO = new Set(["running", "info"]);
 
 export function toneOf(status: string): "ok" | "warn" | "down" | "info" | "quiet" {

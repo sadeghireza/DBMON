@@ -59,8 +59,25 @@ class BackupJobSpec:
     keep_daily: int = 7
     keep_weekly: int = 4
     keep_monthly: int = 12
+    keep_yearly: int = 4
+    size_cap_gb: float = 0.0
+    backup_kind: str = "full"
+    parent_job_id: int | None = None
+    schema_only: bool = False
+    dump_format: str = "custom"
+    parallel_jobs: int = 1
     tags: tuple[str, ...] = ()
     enabled: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class BackupOptions:
+    """Per-run choices for engines that support more than one dump shape."""
+
+    backup_kind: str = "full"
+    schema_only: bool = False
+    dump_format: str = "custom"
+    parallel_jobs: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +121,7 @@ class RunSnapshot:
     status: RunStatus
     finished_at: datetime | None
     size_bytes: int | None = None
+    held: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +153,9 @@ class BucketRetentionPolicy:
     keep_daily: int = 7
     keep_weekly: int = 4
     keep_monthly: int = 12
+    keep_yearly: int = 0
+    keep_days: int = 0
+    keep_copies: int = 0
     timezone: str = "UTC"
 
     def __post_init__(self) -> None:

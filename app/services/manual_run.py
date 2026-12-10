@@ -14,6 +14,7 @@ from app.core.errors import DbmonError
 from app.models import BackupJob, BackupRun
 from app.services.alerts import notify_run_failure
 from app.services.backup import BackupOutcome, run_backup
+from app.services.chains import chain_problem
 from app.services.locks import JobLockManager
 from app.services.retention import apply_retention
 from app.services.runs import finish_run, log_path_for, start_run
@@ -36,6 +37,9 @@ def run_job_now(
     """Run one job synchronously and return its saved row and outcome."""
     if job.id is None:
         raise ValueError("The job has no database id.")
+    problem = chain_problem(session, job)
+    if problem:
+        raise JobAlreadyRunning(problem)
     started = datetime.now(UTC)
     lock = JobLockManager(session, settings.command_timeout_seconds + LOCK_GRACE_SECONDS)
     if not lock.acquire(job.id, actor, started):

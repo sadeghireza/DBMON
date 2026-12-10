@@ -2,26 +2,42 @@
 
 from __future__ import annotations
 
+import tempfile
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select
 
+from app.adapters.storage.factory import build_storage
 from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error, field_errors
 from app.config import Settings
+from app.core.errors import DbmonError
 from app.core.schedule import CronExpression, InvalidCron, next_runs
 from app.models import Agent, BackupJob, BackupRun, Destination, Server
 from app.schemas import (
+    BackupKindRead,
     JobCreate,
     JobRead,
     JobRemoteUpdate,
     JobUpdate,
+    JobValidationRead,
+    RetentionFileRead,
+    RetentionPlanRead,
+    RetentionPreviewRead,
     RunRead,
     SchedulePreview,
+    ValidationCheck,
 )
+from app.services.backup_kinds import kind_for, kinds_for_engine
+from app.services.chains import chain_problem, parent_for
 from app.services.manual_run import JobAlreadyRunning, run_job_now
+from app.services.records import server_to_domain
+from app.services.retention import apply_retention
+from app.services.runtime import build_adapter
+from app.services.secrets import SecretCipher, load_credential
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -30,12 +46,24 @@ def to_read(session: Session, row: BackupJob) -> JobRead:
     """Convert a row and its server names for the panel."""
     server = session.get(Server, row.server_id)
     agent = session.get(Agent, row.agent_id) if row.agent_id else None
+    kind = kind_for(server.engine, row.backup_kind) if server else None
+    parent = parent_for(session, row)
+    problem = chain_problem(session, row) or ""
     return JobRead(
         id=row.id or 0,
         name=row.name,
         server_id=row.server_id,
         server_name=server.name if server else "",
         server_database=server.database if server else "",
+        backup_kind=row.backup_kind,
+        kind_label=kind.label if kind else row.backup_kind,
+        parent_job_id=row.parent_job_id,
+        parent_name=parent.name if parent else "",
+        runnable=not problem,
+        chain_reason=problem,
+        schema_only=row.schema_only,
+        dump_format=row.dump_format,
+        parallel_jobs=row.parallel_jobs,
         agent_id=row.agent_id,
         agent_name=agent.name if agent else "",
         schedule_cron=row.schedule_cron,
@@ -47,6 +75,14 @@ def to_read(session: Session, row: BackupJob) -> JobRead:
         keep_daily=row.keep_daily,
         keep_weekly=row.keep_weekly,
         keep_monthly=row.keep_monthly,
+        keep_yearly=row.keep_yearly,
+        size_cap_gb=row.size_cap_gb,
+        remote_retention_days=row.remote_retention_days,
+        remote_retention_copies=row.remote_retention_copies,
+        remote_keep_daily=row.remote_keep_daily,
+        remote_keep_weekly=row.remote_keep_weekly,
+        remote_keep_monthly=row.remote_keep_monthly,
+        remote_keep_yearly=row.remote_keep_yearly,
         enabled=row.enabled,
         created_at=row.created_at,
     )
@@ -55,6 +91,40 @@ def to_read(session: Session, row: BackupJob) -> JobRead:
 def _name_taken(session: Session, name: str, *, exclude_id: int | None = None) -> bool:
     row = session.exec(select(BackupJob).where(BackupJob.name == name)).first()
     return row is not None and row.id != exclude_id
+
+
+def _schedule_overlap(
+    session: Session,
+    payload: JobCreate | JobUpdate,
+    *,
+    exclude_id: int | None = None,
+) -> str | None:
+    """Return the name of another job that writes at the same time and target."""
+    try:
+        zone = ZoneInfo(payload.timezone)
+        mine = set(next_runs(payload.schedule_cron, datetime.now(zone), count=5))
+    except (InvalidCron, KeyError, ValueError):
+        return None
+    others = session.exec(
+        select(BackupJob).where(
+            BackupJob.enabled == True,  # noqa: E712
+            BackupJob.storage_target == payload.storage_target.strip(),
+        )
+    ).all()
+    for other in others:
+        if other.id == exclude_id or other.server_id != payload.server_id:
+            continue
+        try:
+            theirs = set(
+                next_runs(
+                    other.schedule_cron, datetime.now(ZoneInfo(other.timezone)), count=5
+                )
+            )
+        except (InvalidCron, KeyError, ValueError):
+            continue
+        if mine & theirs:
+            return other.name
+    return None
 
 
 def _validate(
@@ -70,7 +140,8 @@ def _validate(
         errors["name"] = "A job name is required."
     elif _name_taken(session, name, exclude_id=exclude_id):
         errors["name"] = "A job with this name already exists."
-    if session.get(Server, payload.server_id) is None:
+    server = session.get(Server, payload.server_id)
+    if server is None:
         errors["server_id"] = "Choose a registered server."
     try:
         CronExpression.parse(payload.schedule_cron)
@@ -90,8 +161,32 @@ def _validate(
         destination = session.get(Destination, payload.remote_destination_id)
         if destination is None:
             errors["remote_destination_id"] = "That destination does not exist."
-    if payload.keep_daily == 0 and payload.keep_weekly == 0 and payload.keep_monthly == 0:
+    if (
+        payload.keep_daily == 0
+        and payload.keep_weekly == 0
+        and payload.keep_monthly == 0
+        and payload.keep_yearly == 0
+    ):
         errors["keep_daily"] = "Keep at least one retention bucket."
+    if server is not None:
+        kind = kind_for(server.engine, payload.backup_kind)
+        if kind is None:
+            errors["backup_kind"] = "This server engine does not support that backup kind."
+        elif not kind.implemented:
+            errors["backup_kind"] = f"{kind.label} is declared but not available yet."
+        elif kind.requires_full:
+            if payload.parent_job_id is None:
+                errors["parent_job_id"] = "This kind needs a parent full job."
+            else:
+                parent = session.get(BackupJob, payload.parent_job_id)
+                if parent is None or parent.server_id != payload.server_id:
+                    errors["parent_job_id"] = "Choose a full job on the same server."
+                elif parent.id == exclude_id:
+                    errors["parent_job_id"] = "A job cannot depend on itself."
+                elif payload.retention_days > parent.retention_days:
+                    errors["retention_days"] = (
+                        f"Keep the parent {parent.name} at least as long as this chain piece."
+                    )
     return errors
 
 
@@ -99,6 +194,11 @@ def _apply(row: BackupJob, payload: JobCreate | JobUpdate) -> None:
     row.name = payload.name.strip()
     row.server_id = payload.server_id
     row.agent_id = payload.agent_id
+    row.backup_kind = payload.backup_kind
+    row.parent_job_id = payload.parent_job_id
+    row.schema_only = payload.schema_only
+    row.dump_format = payload.dump_format
+    row.parallel_jobs = payload.parallel_jobs
     row.schedule_cron = payload.schedule_cron.strip()
     row.timezone = payload.timezone
     row.storage_target = payload.storage_target.strip()
@@ -108,6 +208,14 @@ def _apply(row: BackupJob, payload: JobCreate | JobUpdate) -> None:
     row.keep_daily = payload.keep_daily
     row.keep_weekly = payload.keep_weekly
     row.keep_monthly = payload.keep_monthly
+    row.keep_yearly = payload.keep_yearly
+    row.size_cap_gb = payload.size_cap_gb
+    row.remote_retention_days = payload.remote_retention_days
+    row.remote_retention_copies = payload.remote_retention_copies
+    row.remote_keep_daily = payload.remote_keep_daily
+    row.remote_keep_weekly = payload.remote_keep_weekly
+    row.remote_keep_monthly = payload.remote_keep_monthly
+    row.remote_keep_yearly = payload.remote_keep_yearly
     row.enabled = payload.enabled
 
 
@@ -118,10 +226,169 @@ def list_jobs(session: Session = Depends(get_session)) -> list[JobRead]:
     return [to_read(session, row) for row in rows]
 
 
+@router.get("/kinds", response_model=list[BackupKindRead])
+def list_kinds(engine: str = "postgresql") -> list[BackupKindRead]:
+    """Return the backup kinds that one engine declares."""
+    return [
+        BackupKindRead(
+            key=item.key,
+            label=item.label,
+            description=item.description,
+            requires_full=item.requires_full,
+            implemented=item.implemented,
+        )
+        for item in kinds_for_engine(engine)
+    ]
+
+
+@router.post("/validate", response_model=JobValidationRead)
+def validate_job(
+    payload: JobCreate,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+) -> JobValidationRead:
+    """Check a job before it is saved. It writes no row."""
+    errors = _validate(session, payload)
+    overlap = _schedule_overlap(session, payload)
+    if overlap:
+        errors["schedule_cron"] = f"This target and time overlaps job {overlap}."
+    checks: list[ValidationCheck] = []
+    server = session.get(Server, payload.server_id)
+    if server is not None:
+        checks.append(ValidationCheck(name="Server enabled", ok=server.enabled))
+        if server.credential_ref is not None:
+            try:
+                credential = load_credential(
+                    session, SecretCipher.from_environment(), server.credential_ref
+                )
+                adapter = build_adapter(server, settings)
+                version = adapter.detect_version()
+                checks.append(
+                    ValidationCheck(name="Tool works", ok=True, detail=version)
+                )
+                run_sql = getattr(adapter, "psql_run", None)
+                if callable(run_sql):
+                    run_sql(server_to_domain(server), credential, "SELECT 1")
+                    checks.append(ValidationCheck(name="Credential works", ok=True))
+            except (DbmonError, OSError, ValueError) as exc:
+                checks.append(
+                    ValidationCheck(name="Credential works", ok=False, detail=str(exc))
+                )
+        else:
+            checks.append(
+                ValidationCheck(name="Credential works", ok=False, detail="No password is stored.")
+            )
+    try:
+        if payload.storage_target.strip().startswith(("sftp", "s3:")):
+            build_storage(payload.storage_target, settings).list()
+        else:
+            root = Path(payload.storage_target.removeprefix("local:"))
+            root.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=root, prefix="dbmon-write-", delete=True):
+                pass
+        checks.append(ValidationCheck(name="Storage writable", ok=True))
+    except (DbmonError, OSError) as exc:
+        checks.append(
+            ValidationCheck(name="Storage writable", ok=False, detail=str(exc))
+        )
+    chain = None
+    if payload.backup_kind and server is not None:
+        kind = kind_for(server.engine, payload.backup_kind)
+        if kind and kind.requires_full:
+            parent = session.get(BackupJob, payload.parent_job_id or 0)
+            chain = f"Needs {parent.name}." if parent else "A parent full job is needed."
+    checks.append(
+        ValidationCheck(
+            name="Chain ready",
+            ok="parent_job_id" not in errors,
+            detail=chain or "This job starts its own chain.",
+        )
+    )
+    checks.append(
+        ValidationCheck(
+            name="No schedule overlap",
+            ok=not overlap,
+            detail=f"Overlaps {overlap}." if overlap else "No other job writes at this time.",
+        )
+    )
+    return JobValidationRead(ok=not errors, errors=errors, checks=checks)
+
+
+@router.get("/{job_id}/retention-plan", response_model=RetentionPlanRead)
+def retention_plan(
+    job_id: int, session: Session = Depends(get_session)
+) -> RetentionPlanRead:
+    """Show what the current policy keeps and what it would remove."""
+    job = session.get(BackupJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    report = apply_retention(session, job, dry_run=True)
+    runs = session.exec(
+        select(BackupRun).where(
+            BackupRun.job_id == job_id,
+            BackupRun.status.in_(("succeeded", "verified", "verified_remote")),
+        )
+    ).all()
+    kept = [run for run in runs if (run.id or 0) not in {a.run_id for a in report.planned}]
+    return RetentionPlanRead(
+        files_kept=len(kept),
+        files_to_delete=len(report.planned),
+        bytes_kept=sum(run.size_bytes or 0 for run in kept),
+        bytes_to_delete=sum(action.size_bytes or 0 for action in report.planned),
+    )
+
+
+@router.post("/{job_id}/retention-preview", response_model=RetentionPreviewRead)
+def retention_preview(
+    job_id: int, session: Session = Depends(get_session)
+) -> RetentionPreviewRead:
+    """List the files a cleanup would remove, without deleting them."""
+    job = session.get(BackupJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    report = apply_retention(session, job, dry_run=True)
+    return RetentionPreviewRead(
+        files=[
+            RetentionFileRead(
+                run_id=action.run_id,
+                finished_at=action.finished_at,
+                size_bytes=action.size_bytes,
+                artifact_path=action.artifact_path,
+            )
+            for action in report.planned
+        ],
+        bytes_freed=sum(action.size_bytes or 0 for action in report.planned),
+        skipped=list(report.skipped),
+    )
+
+
+@router.post("/{job_id}/duplicate", response_model=JobRead, status_code=201)
+def duplicate_job(
+    job_id: int, session: Session = Depends(get_session)
+) -> JobRead:
+    """Copy a job as a disabled draft with a new name."""
+    row = session.get(BackupJob, job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    base = f"{row.name}-copy"
+    name = base
+    index = 2
+    while _name_taken(session, name):
+        name = f"{base}-{index}"
+        index += 1
+    data = row.model_dump(exclude={"id", "name", "created_at", "enabled"})
+    copy = BackupJob(**data, name=name, enabled=False)
+    session.add(copy)
+    session.commit()
+    session.refresh(copy)
+    return to_read(session, copy)
+
+
 @router.get("/preview", response_model=SchedulePreview)
 def preview_schedule(
     cron: str,
     timezone: str = "Asia/Tehran",
+    count: int = 3,
 ) -> SchedulePreview:
     """Return the next three run times for a cron expression."""
     try:
@@ -129,7 +396,9 @@ def preview_schedule(
     except (KeyError, ValueError):
         raise HTTPException(status_code=400, detail=f"Unknown timezone: {timezone}.") from None
     try:
-        runs = next_runs(cron, datetime.now(zone), count=3)
+        if not 1 <= count <= 10:
+            raise HTTPException(status_code=400, detail="count must be between 1 and 10.")
+        runs = next_runs(cron, datetime.now(zone), count=count)
     except InvalidCron as exc:
         raise HTTPException(status_code=400, detail=f"Invalid cron expression: {exc}") from exc
     return SchedulePreview(next_runs=runs, timezone=timezone)

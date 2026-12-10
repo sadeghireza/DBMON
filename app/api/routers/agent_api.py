@@ -13,6 +13,8 @@ from app.core.artifact_manifest import ArtifactManifest
 from app.core.errors import DbmonError, ManifestError
 from app.models import Agent, BackupJob, BackupRun, Server
 from app.schemas import (
+    AgentCleanupAck,
+    AgentCleanupItem,
     AgentJobRead,
     AgentPair,
     AgentPaired,
@@ -22,6 +24,9 @@ from app.schemas import (
 )
 from app.services.agents import InvalidPairing, authenticate, pair_agent
 from app.services.alerts import notify_run_failure
+from app.services.audit import record_event
+from app.services.chains import chain_problem
+from app.services.retention import agent_cleanup_plan
 from app.services.secrets import SecretCipher, load_credential
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
@@ -83,10 +88,16 @@ def list_jobs(
             )
         except DbmonError:
             continue
+        if chain_problem(session, job):
+            continue
         jobs.append(
             AgentJobRead(
                 job_id=job.id or 0,
                 name=job.name,
+                backup_kind=job.backup_kind,
+                schema_only=job.schema_only,
+                dump_format=job.dump_format,
+                parallel_jobs=job.parallel_jobs,
                 schedule_cron=job.schedule_cron,
                 storage_target=job.storage_target,
                 engine=server.engine,
@@ -116,6 +127,9 @@ def start_agent_run(
 ) -> AgentStartRead:
     """Create one running run row before the agent starts the dump."""
     job = _own_job(session, agent, payload.job_id)
+    problem = chain_problem(session, job)
+    if problem:
+        return field_error(409, "job", problem)
     run = BackupRun(
         job_id=job.id or 0,
         status="running",
@@ -162,7 +176,45 @@ def report(
     session.refresh(run)
     if run.status in {"failed", "timed_out"}:
         notify_run_failure(session, run=run, job=job, remote_failed=False)
-    return AgentStartRead(run_id=run.id or 0)
+    cleanup: list[AgentCleanupItem] = []
+    if run.status in {"succeeded", "verified", "verified_remote"}:
+        cleanup = [
+            AgentCleanupItem(run_id=cleanup_id, artifact_name=name)
+            for cleanup_id, name in agent_cleanup_plan(session, job)
+            if cleanup_id != run.id
+        ]
+    return AgentStartRead(run_id=run.id or 0, cleanup=cleanup)
+
+
+@router.post("/cleanup", response_model=AgentStartRead)
+def cleanup_report(
+    payload: AgentCleanupAck,
+    agent: Agent = Depends(get_agent),
+    session: Session = Depends(get_session),
+) -> AgentStartRead:
+    """Mark runs whose files the agent host deleted as expired."""
+    expired = 0
+    for run_id in payload.run_ids:
+        run = session.get(BackupRun, run_id)
+        if run is None:
+            continue
+        job = session.get(BackupJob, run.job_id)
+        if job is None or job.agent_id != agent.id:
+            continue
+        if run.status in {"expired", "failed", "timed_out"}:
+            continue
+        run.status = "expired"
+        session.add(run)
+        expired += 1
+    session.commit()
+    if expired:
+        record_event(
+            session,
+            kind="retention_applied",
+            actor=f"agent:{agent.name}",
+            message=f"Agent host cleanup removed {expired} files",
+        )
+    return AgentStartRead(run_id=0)
 
 
 __all__ = ["bearer_token", "get_agent", "router"]

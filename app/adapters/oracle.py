@@ -23,6 +23,7 @@ from app.core.domain import (
 )
 from app.core.enums import Engine
 from app.core.health import HealthReport
+from app.services.backup_kinds import kinds_for_engine
 
 NOT_IMPLEMENTED = "Oracle backup support arrives in piece 2 (Data Pump and RMAN)."
 
@@ -72,6 +73,9 @@ class OracleAdapter(EngineAdapter):
         binary alone, so this waits for the real adapter in piece 2.
         """
         return self._version
+
+    def backup_kinds(self):
+        return kinds_for_engine(self.engine)
 
     def capabilities(self) -> Capabilities:
         return Capabilities(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -32,6 +33,7 @@ from app.adapters.process import CommandRunner
 from app.adapters.tools import pg_dump_path, pg_restore_path, psql_path
 from app.core.domain import (
     BackupArtifact,
+    BackupOptions,
     DatabaseCredential,
     DatabaseServer,
     HealthRules,
@@ -57,11 +59,15 @@ def build_dump_argv(
     pg_dump: str,
     server: DatabaseServer,
     credential: DatabaseCredential,
+    *,
+    schema_only: bool = False,
+    directory: str | None = None,
+    parallel_jobs: int = 1,
 ) -> list[str]:
-    """Build the pg_dump command. The dump goes to stdout in custom format."""
-    return [
+    """Build the pg_dump command. The default writes custom format to stdout."""
+    argv = [
         pg_dump,
-        "--format=custom",
+        "--format=directory" if directory else "--format=custom",
         "--no-password",
         "--host",
         server.host,
@@ -72,6 +78,11 @@ def build_dump_argv(
         "--dbname",
         server.database,
     ]
+    if schema_only:
+        argv.append("--schema-only")
+    if directory:
+        argv.extend(["--file", directory, "--jobs", str(max(1, parallel_jobs))])
+    return argv
 
 
 def build_restore_argv(
@@ -194,22 +205,57 @@ class PostgresAdapter(EngineAdapter):
         workdir: Path,
         progress: ProgressCallback | None = None,
     ) -> BackupArtifact:
+        return self.backup_with_options(
+            server, credential, workdir, progress=progress, options=BackupOptions()
+        )
+
+    def backup_with_options(
+        self,
+        server: DatabaseServer,
+        credential: DatabaseCredential,
+        workdir: Path,
+        *,
+        options: BackupOptions,
+        progress: ProgressCallback | None = None,
+    ) -> BackupArtifact:
         workdir.mkdir(parents=True, exist_ok=True)
         started = datetime.now(UTC)
         stamp = started.strftime("%Y%m%dT%H%M%SZ")
-        artifact_path = workdir / f"{server.database}_{stamp}.dump"
-        argv = build_dump_argv(self._dump_path, server, credential)
+        directory_mode = options.dump_format == "directory"
+        suffix = ".tar.gz" if directory_mode else ".dump"
+        artifact_path = workdir / f"{server.database}_{stamp}{suffix}"
+        dump_dir = workdir / f"{server.database}_{stamp}.dir"
+        argv = build_dump_argv(
+            self._dump_path,
+            server,
+            credential,
+            schema_only=options.schema_only or options.backup_kind == "schema",
+            directory=str(dump_dir) if directory_mode else None,
+            parallel_jobs=options.parallel_jobs,
+        )
         try:
-            result = self._runner.run_streaming(
-                argv,
-                stdout_path=artifact_path,
-                timeout_seconds=self._timeout,
-                env=self._backup_env(credential),
-                on_progress=progress,
-            )
+            if directory_mode:
+                result = self._runner.run(
+                    argv, timeout_seconds=self._timeout, env=self._backup_env(credential)
+                )
+                if result.exit_code == 0 and dump_dir.is_dir():
+                    archive = shutil.make_archive(
+                        str(artifact_path)[: -len(".tar.gz")], "gzip", dump_dir
+                    )
+                    artifact_path = Path(archive)
+            else:
+                result = self._runner.run_streaming(
+                    argv,
+                    stdout_path=artifact_path,
+                    timeout_seconds=self._timeout,
+                    env=self._backup_env(credential),
+                    on_progress=progress,
+                )
         except BackupTimeout:
             artifact_path.unlink(missing_ok=True)
             raise
+        finally:
+            shutil.rmtree(dump_dir, ignore_errors=True)
         finished = datetime.now(UTC)
         if result.exit_code != 0:
             artifact_path.unlink(missing_ok=True)

@@ -34,6 +34,7 @@ from app.models import BackupJob, JobSchedule
 from app.services.alerts import notify_run_failure
 from app.services.audit import record_event
 from app.services.backup import BackupOutcome, run_backup
+from app.services.chains import chain_problem
 from app.services.locks import DEFAULT_LEASE_SECONDS, JobLockManager
 from app.services.notifier import NotificationEvent, NotifierRegistry, outcome_event
 from app.services.retention import apply_retention
@@ -241,6 +242,16 @@ class SchedulerDaemon:
         report: TickReport,
     ) -> None:
         if job.id is None:
+            return
+        problem = chain_problem(session, job)
+        if problem:
+            record_event(
+                session,
+                kind="chain_waiting",
+                actor=self._options.owner,
+                message=f"Job {job.name} did not run: {problem}",
+                job_id=job.id,
+            )
             return
         state = session.get(JobSchedule, job.id)
         decision = decide_job_run(

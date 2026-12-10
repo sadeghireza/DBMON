@@ -45,6 +45,7 @@ def to_read(row: Destination) -> DestinationRead:
         endpoint_url=row.endpoint_url,
         region=row.region,
         path_style=row.path_style,
+        min_free_percent=row.min_free_percent,
         enabled=row.enabled,
         secret_set=row.credential_ref is not None,
         created_at=row.created_at,
@@ -85,6 +86,7 @@ def _apply(row: Destination, payload: DestinationCreate | DestinationUpdate) -> 
     row.endpoint_url = payload.endpoint_url.strip()
     row.region = payload.region.strip()
     row.path_style = payload.path_style
+    row.min_free_percent = payload.min_free_percent
     row.enabled = payload.enabled
 
 

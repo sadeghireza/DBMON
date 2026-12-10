@@ -90,6 +90,7 @@ class DestinationRead(SQLModel):
     endpoint_url: str
     region: str
     path_style: bool
+    min_free_percent: int = 0
     enabled: bool
     secret_set: bool = False
     created_at: datetime
@@ -108,6 +109,7 @@ class DestinationCreate(BaseModel):
     endpoint_url: str = Field(default="", max_length=500)
     region: str = Field(default="", max_length=100)
     path_style: bool = False
+    min_free_percent: int = Field(default=0, ge=0, le=100)
     secret: str | None = Field(default=None, max_length=1000)
     enabled: bool = True
 
@@ -125,6 +127,7 @@ class DestinationUpdate(BaseModel):
     endpoint_url: str = Field(default="", max_length=500)
     region: str = Field(default="", max_length=100)
     path_style: bool = False
+    min_free_percent: int = Field(default=0, ge=0, le=100)
     secret: str | None = Field(default=None, max_length=1000)
     enabled: bool = True
 
@@ -142,6 +145,15 @@ class JobRead(SQLModel):
     agent_id: int | None = None
     agent_name: str = ""
     server_database: str = ""
+    backup_kind: str = "full"
+    kind_label: str = ""
+    parent_job_id: int | None = None
+    parent_name: str = ""
+    runnable: bool = True
+    chain_reason: str = ""
+    schema_only: bool = False
+    dump_format: str = "custom"
+    parallel_jobs: int = 1
     schedule_cron: str = ""
     timezone: str = "Asia/Tehran"
     storage_target: str = ""
@@ -151,6 +163,14 @@ class JobRead(SQLModel):
     keep_daily: int = 7
     keep_weekly: int = 4
     keep_monthly: int = 12
+    keep_yearly: int = 4
+    size_cap_gb: float = 0.0
+    remote_retention_days: int = 30
+    remote_retention_copies: int = 7
+    remote_keep_daily: int = 7
+    remote_keep_weekly: int = 4
+    remote_keep_monthly: int = 12
+    remote_keep_yearly: int = 4
     enabled: bool = True
     created_at: datetime | None = None
 
@@ -159,6 +179,11 @@ class JobWrite(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     server_id: int = Field(ge=1)
     agent_id: int | None = None
+    backup_kind: str = Field(default="full", max_length=50)
+    parent_job_id: int | None = None
+    schema_only: bool = False
+    dump_format: str = Field(default="custom", pattern="^(custom|directory)$")
+    parallel_jobs: int = Field(default=1, ge=1, le=16)
     schedule_cron: str = Field(min_length=1, max_length=100)
     timezone: str = Field(default="Asia/Tehran", max_length=100)
     storage_target: str = Field(min_length=1, max_length=1000)
@@ -168,6 +193,14 @@ class JobWrite(BaseModel):
     keep_daily: int = Field(default=7, ge=0, le=1000)
     keep_weekly: int = Field(default=4, ge=0, le=1000)
     keep_monthly: int = Field(default=12, ge=0, le=1000)
+    keep_yearly: int = Field(default=4, ge=0, le=1000)
+    size_cap_gb: float = Field(default=0, ge=0, le=1_000_000)
+    remote_retention_days: int = Field(default=30, ge=0, le=3650)
+    remote_retention_copies: int = Field(default=7, ge=1, le=1000)
+    remote_keep_daily: int = Field(default=7, ge=0, le=1000)
+    remote_keep_weekly: int = Field(default=4, ge=0, le=1000)
+    remote_keep_monthly: int = Field(default=12, ge=0, le=1000)
+    remote_keep_yearly: int = Field(default=4, ge=0, le=1000)
     enabled: bool = True
 
 
@@ -181,6 +214,66 @@ class JobUpdate(JobWrite):
 
 class JobRemoteUpdate(BaseModel):
     remote_destination_id: int | None = None
+
+
+class BackupKindRead(BaseModel):
+    key: str
+    label: str
+    description: str
+    requires_full: bool = False
+    implemented: bool = True
+
+
+class ValidationCheck(BaseModel):
+    name: str
+    ok: bool
+    detail: str = ""
+
+
+class JobValidationRead(BaseModel):
+    ok: bool
+    errors: dict[str, str] = Field(default_factory=dict)
+    checks: list[ValidationCheck] = Field(default_factory=list)
+
+
+class RetentionPlanRead(BaseModel):
+    files_kept: int = 0
+    files_to_delete: int = 0
+    bytes_kept: int = 0
+    bytes_to_delete: int = 0
+    chain_rule: str = "A full backup stays while a retained differential or log needs it."
+
+
+class RetentionFileRead(BaseModel):
+    run_id: int
+    finished_at: datetime | None = None
+    size_bytes: int | None = None
+    artifact_path: str = ""
+
+
+class RetentionPreviewRead(BaseModel):
+    dry_run: bool = True
+    files: list[RetentionFileRead] = Field(default_factory=list)
+    bytes_freed: int = 0
+    skipped: list[str] = Field(default_factory=list)
+
+
+class ArtifactRead(BaseModel):
+    run_id: int
+    job_id: int
+    job_name: str = ""
+    chain_job: str = ""
+    backup_kind: str = "full"
+    created_at: datetime
+    size_bytes: int | None = None
+    sha256: str | None = None
+    state: str = "unverified"
+    held: bool = False
+    artifact_path: str | None = None
+
+
+class HoldUpdate(BaseModel):
+    held: bool = True
 
 
 class SchedulePreview(BaseModel):
@@ -313,6 +406,8 @@ class DashboardKpis(BaseModel):
     runs_today: int = 0
     success_rate_7d: float | None = None
     total_size_bytes: int = 0
+    archived_size_bytes: int = 0
+    held_size_bytes: int = 0
     last_failure_at: datetime | None = None
     last_failure_job: str = ""
 
@@ -375,6 +470,10 @@ class DashboardRead(BaseModel):
 class AgentJobRead(BaseModel):
     job_id: int
     name: str
+    backup_kind: str = "full"
+    schema_only: bool = False
+    dump_format: str = "custom"
+    parallel_jobs: int = 1
     schedule_cron: str
     storage_target: str
     engine: str
@@ -390,8 +489,18 @@ class AgentStart(BaseModel):
     job_id: int = Field(ge=1)
 
 
+class AgentCleanupItem(BaseModel):
+    run_id: int
+    artifact_name: str
+
+
 class AgentStartRead(BaseModel):
     run_id: int
+    cleanup: list[AgentCleanupItem] = Field(default_factory=list)
+
+
+class AgentCleanupAck(BaseModel):
+    run_ids: list[int] = Field(default_factory=list)
 
 
 class AgentReport(BaseModel):
