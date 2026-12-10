@@ -109,7 +109,7 @@ class StorageAdapter(ABC):
     min_size_bytes: int = 1024
 
     @abstractmethod
-    def put(self, source: Path, name: str) -> StoredArtifact:
+    def put(self, source: Path, name: str, *, overwrite: bool = False) -> StoredArtifact:
         """Stream a local file into this destination and return its reference."""
 
     @abstractmethod

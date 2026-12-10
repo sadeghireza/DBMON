@@ -16,6 +16,7 @@ from app.core.artifact_manifest import ArtifactManifest
 from app.core.domain import BackupArtifact, BackupJobSpec, DatabaseCredential, DatabaseServer
 from app.core.enums import RunStatus
 from app.core.errors import BackupTimeout, DbmonError
+from app.core.fingerprint import SourceFingerprint
 from app.services.manifests import build_manifest, write_manifest
 from app.services.replication import RemoteCopyReport, copy_to_destination
 
@@ -34,6 +35,7 @@ class BackupOutcome:
     remote_target: str | None = None
     remote_artifact_path: str | None = None
     remote_manifest_path: str | None = None
+    remote_status: str = "not_set"
     error: str | None = None
     duration_seconds: float = 0.0
 
@@ -61,6 +63,23 @@ class ProgressRecorder:
         if step > self._last_report:
             self._last_report = step
             log_line(self._log_path, f"progress bytes_written={bytes_written}")
+
+
+def source_fingerprint(
+    adapter: EngineAdapter,
+    server: DatabaseServer,
+    credential: DatabaseCredential,
+    log_path: Path,
+) -> SourceFingerprint | None:
+    """Read the table fingerprint. A failure never fails the backup."""
+    method = getattr(adapter, "fingerprint", None)
+    if not callable(method):
+        return None
+    try:
+        return method(server, credential)
+    except (DbmonError, NotImplementedError, OSError, ValueError) as exc:
+        log_line(log_path, f"fingerprint skipped {type(exc).__name__}")
+        return None
 
 
 def resolve_tool_version(adapter: EngineAdapter, fallback: str) -> str:
@@ -108,6 +127,9 @@ def run_backup(
     try:
         artifact = adapter.backup(server, credential, workdir, progress=callback)
         log_line(log_path, f"dump finished bytes={artifact.size_bytes}")
+        fingerprint = source_fingerprint(adapter, server, credential, log_path)
+        if fingerprint is not None:
+            log_line(log_path, f"fingerprint tables={len(fingerprint.tables)}")
         stored = storage.store(artifact, f"{job.name}-{artifact.path.name}")
         if stored.sha256 != artifact.sha256:
             return _failed(
@@ -129,6 +151,7 @@ def run_backup(
             sha256=stored.sha256,
             destination=storage.target,
             tool_version=tool_version or resolve_tool_version(adapter, server.version),
+            fingerprint=fingerprint,
         )
         write_manifest(storage, manifest)
         log_line(log_path, f"manifest written destination={storage.target}")
@@ -157,6 +180,7 @@ def run_backup(
                 artifact_path=stored.artifact_path,
                 manifest_path=stored.manifest_path,
                 remote_target=remote.target,
+                remote_status="failed",
             )
         log_line(log_path, f"remote copy verified target={remote.target}")
         return _verified(
@@ -169,6 +193,7 @@ def run_backup(
             remote_target=remote.target,
             remote_artifact_path=copy.artifact_reference,
             remote_manifest_path=copy.manifest_reference,
+            remote_status="ok",
         )
     except BackupTimeout as exc:
         log_line(log_path, f"timeout {exc}")
@@ -214,6 +239,7 @@ def _verified(
     remote_target: str | None = None,
     remote_artifact_path: str | None = None,
     remote_manifest_path: str | None = None,
+    remote_status: str = "not_set",
 ) -> BackupOutcome:
     return BackupOutcome(
         status=status,
@@ -226,6 +252,7 @@ def _verified(
         remote_target=remote_target,
         remote_artifact_path=remote_artifact_path,
         remote_manifest_path=remote_manifest_path,
+        remote_status=remote_status,
         duration_seconds=artifact.duration_seconds,
     )
 
@@ -245,4 +272,5 @@ __all__ = [
     "log_line",
     "resolve_tool_version",
     "run_backup",
+    "source_fingerprint",
 ]

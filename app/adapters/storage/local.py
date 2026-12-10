@@ -34,10 +34,10 @@ class LocalStorageAdapter(StorageAdapter):
             raise StorageError(f"Artifact name must be a plain file name: {name!r}")
         return self._root / name
 
-    def put(self, source: Path, name: str) -> StoredArtifact:
+    def put(self, source: Path, name: str, *, overwrite: bool = False) -> StoredArtifact:
         destination = self._artifact(name)
         self._root.mkdir(parents=True, exist_ok=True)
-        if destination.exists():
+        if destination.exists() and not overwrite:
             raise StorageError(f"Artifact already exists: {name}")
         partial = destination.with_name(destination.name + ".partial")
         try:

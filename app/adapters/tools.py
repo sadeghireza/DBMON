@@ -63,6 +63,14 @@ def pg_restore_path(
     )
 
 
+def psql_path(
+    version: str, env: Mapping[str, str] | None = None, which: Which = shutil.which
+) -> str | None:
+    """Return the psql binary for one version, or None when it is not set."""
+    environment = os.environ if env is None else env
+    return environment.get(f"DBMON_PSQL_PATH_{version_key(version)}")
+
+
 def oracle_tools(
     version: str,
     env: Mapping[str, str] | None = None,
@@ -85,3 +93,12 @@ def oracle_tools(
     if not tools:
         raise ToolNotFoundError("expdp or rman", version)
     return Toolchain(engine=Engine.ORACLE, version=version, tools=tools)
+
+
+__all__ = [
+    "oracle_tools",
+    "pg_dump_path",
+    "pg_restore_path",
+    "psql_path",
+    "version_key",
+]

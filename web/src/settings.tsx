@@ -2,6 +2,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   ApiError,
   createDestination,
+  fetchTelegram,
+  saveTelegram,
+  testTelegram,
   createServer,
   deleteDestination,
   deleteServer,
@@ -17,6 +20,7 @@ import {
   type Job,
   type Server,
   type ServerInput,
+  type TelegramStatus,
   type TestResult,
 } from "./api";
 
@@ -837,6 +841,146 @@ export function DestinationsTab() {
           />
         )}
       </div>
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------- alerts */
+
+export function AlertsTab() {
+  const [status, setStatus] = useState<TelegramStatus | null>(null);
+  const [token, setToken] = useState("");
+  const [chatId, setChatId] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchTelegram()
+      .then((current) => {
+        setStatus(current);
+        setEnabled(current.enabled);
+      })
+      .catch((reason: unknown) => setError(messageOf(reason)));
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const current = await saveTelegram({
+        enabled,
+        ...(token ? { bot_token: token.trim() } : {}),
+        ...(chatId ? { chat_id: chatId.trim() } : {}),
+      });
+      setStatus(current);
+      setToken("");
+      setChatId("");
+      setNotice("Saved. The token and chat id are never shown again.");
+    } catch (failure) {
+      const errors = fieldErrorsOf(failure);
+      setError(errors.bot_token ?? errors.chat_id ?? errors.form ?? "Save failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendTest = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await testTelegram();
+      if (result.ok) {
+        setNotice(result.message);
+      } else {
+        setError(result.message);
+      }
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="layout single">
+      <section className="panel">
+        <div className="panel-head">
+          <h3>Telegram alerts</h3>
+          <StatePill
+            ok={Boolean(status?.configured)}
+            label={status?.configured ? "configured" : "not configured"}
+          />
+        </div>
+        <p className="panel-hint">
+          One message for a failed backup, a failed restore test or a missing remote copy. Each
+          failure is sent once. The bot token and chat id are stored encrypted and never returned.
+        </p>
+        {error && <p className="error">{error}</p>}
+        {notice && <p className="notice">{notice}</p>}
+        <form
+          className="editor"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <div className="grid">
+            <Field
+              label="Bot token"
+              hint={
+                status?.configured
+                  ? "Stored. Leave empty to keep it."
+                  : "From @BotFather, for example 123456:ABC-DEF."
+              }
+              wide
+            >
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={token}
+                placeholder={status?.configured ? "•••••••• set" : ""}
+                onChange={(event) => setToken(event.target.value)}
+              />
+            </Field>
+            <Field
+              label="Chat id"
+              hint="For example -1001234567890 for a group. Enter it with a new token."
+              wide
+            >
+              <input
+                className="mono"
+                value={chatId}
+                placeholder={status?.configured ? "stored" : ""}
+                onChange={(event) => setChatId(event.target.value)}
+              />
+            </Field>
+            <Field label="Enabled">
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={(event) => setEnabled(event.target.checked)}
+              />
+            </Field>
+          </div>
+          <div className="editor-actions">
+            <button type="submit" className="primary" disabled={busy}>
+              {busy ? "Saving…" : "Save alerts"}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy || !status?.configured}
+              onClick={() => void sendTest()}
+            >
+              Send test message
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 }

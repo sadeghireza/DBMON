@@ -21,8 +21,15 @@ from app.adapters.base import (
     RestoreOutcome,
 )
 from app.adapters.hashing import sha256_file
+from app.adapters.postgres_fingerprint import (
+    STATEMENT_TIMEOUT_MS,
+    TABLE_LIST_SQL,
+    build_fingerprint_sql,
+    parse_fingerprint,
+    parse_tables,
+)
 from app.adapters.process import CommandRunner
-from app.adapters.tools import pg_dump_path, pg_restore_path
+from app.adapters.tools import pg_dump_path, pg_restore_path, psql_path
 from app.core.domain import (
     BackupArtifact,
     DatabaseCredential,
@@ -38,6 +45,7 @@ from app.core.errors import (
     RestoreError,
     ToolNotFoundError,
 )
+from app.core.fingerprint import SourceFingerprint
 from app.core.health import HealthReport, check_size, evaluate_artifact
 
 VERSION_PATTERN = re.compile(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?")
@@ -115,11 +123,13 @@ class PostgresAdapter(EngineAdapter):
         command_timeout_seconds: int = DEFAULT_COMMAND_TIMEOUT_SECONDS,
         min_artifact_bytes: int = DEFAULT_MIN_ARTIFACT_BYTES,
         sslmode: str | None = None,
+        psql_path: str | None = None,
         environ: Mapping[str, str] | None = None,
     ) -> None:
         self._runner = runner
         self._dump_path = dump_path
         self._restore_path = restore_path
+        self._psql_path = psql_path
         self._version = version
         self._timeout = command_timeout_seconds
         self._min_artifact_bytes = min_artifact_bytes
@@ -140,6 +150,7 @@ class PostgresAdapter(EngineAdapter):
             runner,
             dump_path=pg_dump_path(version, env),
             restore_path=pg_restore_path(version, env),
+            psql_path=psql_path(version, env),
             version=version,
             environ=env,
             **kwargs,  # type: ignore[arg-type]
@@ -220,6 +231,66 @@ class PostgresAdapter(EngineAdapter):
             created_at=finished,
             duration_seconds=result.duration_seconds,
         )
+
+    def psql_run(
+        self,
+        server: DatabaseServer,
+        credential: DatabaseCredential,
+        sql: str,
+        *,
+        database: str | None = None,
+        timeout_seconds: int = 180,
+    ) -> str:
+        """Run one read-only or DDL statement with psql and return stdout."""
+        if not self._psql_path:
+            raise ToolNotFoundError("psql", self._version)
+        argv = [
+            self._psql_path,
+            "-X",
+            "-q",
+            "-A",
+            "-t",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "--host",
+            server.host,
+            "--port",
+            str(server.port),
+            "--username",
+            credential.username,
+            "--dbname",
+            database or server.database,
+            "-c",
+            sql,
+        ]
+        env = self._backup_env(credential)
+        env["PGOPTIONS"] = f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"
+        result = self._runner.run(argv, timeout_seconds=timeout_seconds, env=env)
+        if result.exit_code != 0:
+            raise BackupFailed(result.exit_code, result.stderr)
+        return result.stdout
+
+    def fingerprint(
+        self,
+        server: DatabaseServer,
+        credential: DatabaseCredential,
+        *,
+        database: str | None = None,
+    ) -> SourceFingerprint:
+        """Read the table list, row counts and a sample hash. Read-only."""
+        tables = parse_tables(
+            self.psql_run(server, credential, TABLE_LIST_SQL, database=database)
+        )
+        if not tables:
+            return SourceFingerprint()
+        output = self.psql_run(
+            server,
+            credential,
+            build_fingerprint_sql(tables),
+            database=database,
+            timeout_seconds=600,
+        )
+        return parse_fingerprint(output)
 
     def verify(self, artifact: Path, rules: HealthRules) -> HealthReport:
         size_bytes = artifact.stat().st_size

@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 
 from app.core.domain import HealthRules
 from app.core.errors import ManifestError
+from app.core.fingerprint import SourceFingerprint
 from app.core.health import HealthIssue
 
 MANIFEST_SUFFIX = ".dbmon.json"
@@ -70,6 +71,8 @@ class ArtifactManifest:
     destination: str
     tool_version: str
     format_version: int = FORMAT_VERSION
+    fingerprint: SourceFingerprint | None = None
+    restore_test: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return the JSON-ready form. Times are UTC ISO-8601 strings."""
@@ -87,6 +90,8 @@ class ArtifactManifest:
             "sha256": self.sha256,
             "destination": self.destination,
             "tool_version": self.tool_version,
+            "fingerprint": self.fingerprint.to_dict() if self.fingerprint else None,
+            "restore_test": self.restore_test,
         }
 
     def to_json(self) -> str:
@@ -116,8 +121,18 @@ class ArtifactManifest:
                 destination=str(data["destination"]),
                 tool_version=str(data["tool_version"]),
                 format_version=int(data["format_version"]),  # type: ignore[arg-type]
+                fingerprint=(
+                    SourceFingerprint.from_dict(data["fingerprint"])
+                    if data.get("fingerprint")
+                    else None
+                ),
+                restore_test=(
+                    dict(data["restore_test"])
+                    if isinstance(data.get("restore_test"), dict)
+                    else None
+                ),
             )
-        except (TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError) as exc:
             raise ManifestError(f"Manifest values are not usable: {exc}") from exc
 
     @classmethod

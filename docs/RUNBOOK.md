@@ -200,9 +200,55 @@ manifest stops the deletion.
 
 Retention runs after a verified backup. A failed backup never starts it.
 
-## 6. Restore drill
+When the job has a remote destination (SFTP or S3), retention prunes the
+expired copies there as well. The dry run prints the remote names with the
+local ones, and nothing is deleted. A remote delete is skipped when the
+artifact name is unknown, and the report lists it under `skipped`.
 
-The restore request API is not available yet. Run a manual drill this way.
+## 6. Test that a backup restores
+
+DBMON restores one run into a temporary database on the same PostgreSQL
+server, compares every table with the fingerprint recorded in the manifest,
+and drops the temporary database again.
+
+Safety rules:
+
+- the temporary database is always named `dbmon_verify_<random>`;
+- a target that is not empty is refused;
+- only a name that starts with `dbmon_verify_` can be dropped;
+- the temporary database is dropped in every case, also after a failure.
+
+Prerequisites:
+
+- the run status is `verified` or `verified_remote`;
+- the manifest has a `fingerprint` section (new backups record it);
+- `DBMON_PSQL_PATH_<version>` points to the `psql` binary of that major
+  version, for example `DBMON_PSQL_PATH_16=/usr/lib/postgresql/16/bin/psql`;
+- `DBMON_PG_RESTORE_PATH_<version>` points to `pg_restore`;
+- the backup login may create and drop databases, for example
+  `ALTER ROLE backup CREATEDB;`.
+
+Run the test:
+
+```bash
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon restore-test 42
+```
+
+Exit code 0 means every table matched. Exit code 1 means the test failed or
+was refused; the command prints the reason and each difference, for example
+`public.orders: row count 1200 != 1198`. The result is stored on the run and
+in the manifest under `restore_test`.
+
+In the panel, open **Runs** and press **Restore test**. The table shows the
+result of the last test and the detail.
+
+If the manifest has no fingerprint, the test is refused. Set the psql path
+and run a new backup; DBMON then records the table list and the row count per
+table, plus a hash over 50 sampled rows per table. That read is cheap and
+read-only, and it has a 120 second statement timeout. A missing psql path
+only logs `fingerprint skipped`; the backup itself still succeeds.
+
+Manual drill fallback:
 
 1. Register a **scratch** server. Never use the source server.
 
@@ -237,8 +283,50 @@ Use `PGPASSWORD` from a protected environment, not from the command line.
 5. Run a small read-only query on the scratch database and record the result.
 6. Drop or recreate the scratch database after the drill.
 
-The product will enforce these same steps through an approved restore
-request. The safety rules are in `docs/ARCHITECTURE.md`.
+Prefer `dbmon restore-test` above. It enforces the same rules on the source
+server, without a second server. The safety rules are in
+`docs/ARCHITECTURE.md`.
+
+## 10. Set up alerts
+
+DBMON sends one Telegram message for a failed backup, a failed restore test
+and a missing remote copy. A repeated event for the same run is not sent
+again.
+
+1. In Telegram, talk to `@BotFather`: send `/newbot`, choose a name, and copy
+the token. Placeholder: `123456789:AAExampleTokenDoNotUse`.
+2. Add the bot to the chat or group and send it one message. For a group,
+   give the bot at least the right to post.
+3. Read the chat id (placeholder `-1001234567890`):
+
+```bash
+curl -s "https://api.telegram.org/bot123456789:AAExampleTokenDoNotUse/getUpdates"
+```
+
+The `chat.id` field in the answer is the value to use.
+4. Open **Settings → Alerts**, paste the bot token and the chat id, keep
+   **Enabled** on, and press **Save alerts**. Then press **Send test
+   message** and check the chat.
+
+The API does the same; the token and chat id are write-only:
+
+```bash
+curl -b cookies.txt -X PUT http://127.0.0.1:8000/api/settings/telegram \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: <token>" \
+  -d '{"bot_token":"123456789:AAExampleTokenDoNotUse","chat_id":"-1001234567890","enabled":true}'
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/settings/telegram/test \
+  -H "X-CSRF-Token: <token>"
+```
+
+The bot token and the chat id are encrypted with `DBMON_SECRET_KEY` and are
+never returned by `GET /api/settings/telegram`; it reports only `configured`
+and `enabled`. Each message has the run id, the job name, what failed and
+the UTC time. Sent events are recorded in `alert_deliveries`, so a failed
+backup produces one message even if the scheduler retries the job.
+
+If no message arrives, check that the bot is a member of the chat, that the
+token is current, and that `DBMON_SECRET_KEY` did not change after the token
+was saved.
 
 ## 7. Common failures
 

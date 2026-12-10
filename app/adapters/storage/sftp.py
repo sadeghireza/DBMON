@@ -179,13 +179,15 @@ class SftpStorageAdapter(StorageAdapter):
     def _reference(self, name: str) -> str:
         return f"sftp://{self._host}:{self._port}{self._remote(name)}"
 
-    def put(self, source: Path, name: str) -> StoredArtifact:
+    def put(self, source: Path, name: str, *, overwrite: bool = False) -> StoredArtifact:
         remote = self._remote(name)
         size_bytes = source.stat().st_size
         sha256 = sha256_file(source)
         with self._session() as client:
             try:
                 self._makedirs(client, self._remote_path)
+                if not overwrite and self._is_file(client, remote):
+                    raise StorageError(f"Artifact already exists: {name}")
                 client.put(str(source), remote)
                 stored = self._size(client, remote)
             except OSError as exc:

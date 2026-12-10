@@ -13,15 +13,21 @@ from pathlib import Path
 from app.adapters.base import StorageAdapter
 from app.core.artifact_manifest import ArtifactManifest, manifest_name
 from app.core.domain import StoredArtifact
+from app.core.fingerprint import SourceFingerprint
 
 
-def write_manifest(storage: StorageAdapter, manifest: ArtifactManifest) -> StoredArtifact:
+def write_manifest(
+    storage: StorageAdapter,
+    manifest: ArtifactManifest,
+    *,
+    overwrite: bool = False,
+) -> StoredArtifact:
     """Upload a manifest next to its artifact."""
     name = manifest_name(manifest.artifact_name)
     with tempfile.TemporaryDirectory(prefix="dbmon-manifest-write-") as raw:
         path = Path(raw) / name
         path.write_text(manifest.to_json(), encoding="utf-8")
-        return storage.put(path, name)
+        return storage.put(path, name, overwrite=overwrite)
 
 
 def build_manifest(
@@ -38,6 +44,7 @@ def build_manifest(
     sha256: str,
     destination: str,
     tool_version: str,
+    fingerprint: SourceFingerprint | None = None,
 ) -> ArtifactManifest:
     """Build a manifest without a credential field."""
     return ArtifactManifest(
@@ -53,6 +60,7 @@ def build_manifest(
         sha256=sha256,
         destination=destination,
         tool_version=tool_version,
+        fingerprint=fingerprint,
     )
 
 

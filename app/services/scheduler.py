@@ -31,6 +31,7 @@ from app.core.enums import RunStatus
 from app.core.schedule import is_due, latest_occurrence
 from app.db import create_db_engine, create_tables, session_factory
 from app.models import BackupJob, JobSchedule
+from app.services.alerts import notify_run_failure
 from app.services.audit import record_event
 from app.services.backup import BackupOutcome, run_backup
 from app.services.locks import DEFAULT_LEASE_SECONDS, JobLockManager
@@ -352,10 +353,18 @@ class SchedulerDaemon:
                 size_bytes=outcome.size_bytes,
             )
         )
+        notify_run_failure(
+            session,
+            run=run,
+            job=job,
+            remote_failed=outcome.remote_status == "failed",
+        )
         report.runs.append(job.name)
         if outcome.status in {RunStatus.VERIFIED, RunStatus.VERIFIED_REMOTE}:
             try:
-                apply_retention(session, job, actor=self._options.owner)
+                apply_retention(
+                    session, job, actor=self._options.owner, settings=self._settings
+                )
             except Exception:
                 logger.exception("Retention failed for job %s", job.name)
                 record_event(

@@ -10,10 +10,10 @@ import {
 } from "./api";
 import { LoginScreen } from "./auth";
 import { RunsPanel } from "./runs";
-import { DestinationsTab, ServersTab } from "./settings";
+import { AlertsTab, DestinationsTab, ServersTab } from "./settings";
 
 type View = "settings" | "runs";
-type SettingsTab = "servers" | "destinations";
+type SettingsTab = "servers" | "destinations" | "alerts";
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
@@ -125,8 +125,18 @@ export default function App() {
             >
               Destinations
             </button>
+            <button
+              role="tab"
+              aria-selected={tab === "alerts"}
+              className={tab === "alerts" ? "tab active" : "tab"}
+              onClick={() => setTab("alerts")}
+            >
+              Alerts
+            </button>
           </div>
-          {tab === "servers" ? <ServersTab /> : <DestinationsTab />}
+          {tab === "servers" && <ServersTab />}
+          {tab === "destinations" && <DestinationsTab />}
+          {tab === "alerts" && <AlertsTab />}
         </>
       ) : (
         <RunsPanel />

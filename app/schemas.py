@@ -38,6 +38,9 @@ class RunRead(SQLModel):
     size_bytes: int | None = None
     sha256: str | None = None
     artifact_path: str | None = None
+    remote_status: str = "not_set"
+    restore_test_status: str | None = None
+    restore_tested_at: datetime | None = None
     log_path: str | None = None
     error: str | None = None
 
@@ -139,6 +142,24 @@ class JobRead(SQLModel):
 
 class JobRemoteUpdate(BaseModel):
     remote_destination_id: int | None = None
+
+
+class RestoreTestRead(BaseModel):
+    status: str
+    detail: str
+    tables_checked: int = 0
+    problems: list[str] = Field(default_factory=list)
+
+
+class TelegramRead(BaseModel):
+    configured: bool
+    enabled: bool
+
+
+class TelegramUpdate(BaseModel):
+    bot_token: str | None = Field(default=None, max_length=200)
+    chat_id: str | None = Field(default=None, max_length=100)
+    enabled: bool = True
 
 
 class RunHealthRead(BaseModel):

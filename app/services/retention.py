@@ -15,12 +15,16 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from app.adapters.base import StorageAdapter
+from app.config import Settings
 from app.core.artifact_manifest import MANIFEST_SUFFIX
 from app.core.domain import BucketRetentionPolicy, RunSnapshot
 from app.core.enums import RunStatus
+from app.core.errors import DbmonError
 from app.core.retention import select_for_bucket_deletion
 from app.models import BackupJob, BackupRun
 from app.services.audit import record_event
+from app.services.destinations import job_remote_storage
 
 ACTIVE_STATUSES = (
     RunStatus.SUCCEEDED.value,
@@ -46,6 +50,8 @@ class RetentionReport:
     planned: tuple[RetentionAction, ...] = ()
     deleted: tuple[RetentionAction, ...] = ()
     skipped: tuple[str, ...] = field(default_factory=tuple)
+    remote_planned: tuple[str, ...] = ()
+    remote_deleted: tuple[str, ...] = ()
 
 
 def local_storage_root(storage_target: str) -> Path | None:
@@ -109,6 +115,8 @@ def apply_retention(
     actor: str = "scheduler",
     dry_run: bool = False,
     now: datetime | None = None,
+    settings: Settings | None = None,
+    remote: StorageAdapter | None = None,
 ) -> RetentionReport:
     """Delete old artifacts for one job according to its bucket policy."""
     if job.id is None:
@@ -140,17 +148,38 @@ def apply_retention(
         for row in rows
     ]
     expired = select_for_bucket_deletion(snapshots, policy)
+    if remote is None and settings is not None:
+        try:
+            remote = job_remote_storage(session, job, settings)
+        except DbmonError as exc:
+            remote = None
+            skipped_remote: tuple[str, ...] = (f"remote destination: {exc}",)
+        else:
+            skipped_remote = ()
+    else:
+        skipped_remote = ()
+
+    by_id = {row.id: row for row in rows}
+    remote_planned, remote_deleted, remote_skipped = _prune_remote(
+        expired=expired,
+        by_id=by_id,
+        remote=remote,
+        dry_run=dry_run,
+    )
     if root is None:
         report = RetentionReport(
             dry_run=dry_run,
-            skipped=("job storage target is not local; no files were deleted",),
+            skipped=("job storage target is not local; no files were deleted",)
+            + tuple(remote_skipped)
+            + skipped_remote,
+            remote_planned=tuple(remote_planned),
+            remote_deleted=tuple(remote_deleted),
         )
         _record(session, job, report, actor)
         return report
 
     planned: list[RetentionAction] = []
-    skipped: list[str] = []
-    by_id = {row.id: row for row in rows}
+    skipped: list[str] = [*remote_skipped, *skipped_remote]
     for snapshot in expired:
         row = by_id.get(snapshot.run_id)
         if row is None:
@@ -188,9 +217,51 @@ def apply_retention(
         planned=tuple(planned),
         deleted=tuple(deleted),
         skipped=tuple(skipped),
+        remote_planned=tuple(remote_planned),
+        remote_deleted=tuple(remote_deleted),
     )
     _record(session, job, report, actor)
     return report
+
+
+def _remote_name(run: BackupRun) -> str | None:
+    """Return the artifact name on the remote destination."""
+    reference = run.remote_artifact_path or run.artifact_path
+    if not reference:
+        return None
+    name = Path(reference).name
+    return name or None
+
+
+def _prune_remote(
+    *,
+    expired: list[RunSnapshot],
+    by_id: dict[int | None, BackupRun],
+    remote: StorageAdapter | None,
+    dry_run: bool,
+) -> tuple[list[str], list[str], list[str]]:
+    """Delete expired remote copies, or list them in a dry run."""
+    if remote is None:
+        return [], [], []
+    names: list[str] = []
+    for snapshot in expired:
+        row = by_id.get(snapshot.run_id)
+        name = _remote_name(row) if row is not None else None
+        if name and name not in names:
+            names.append(name)
+    planned = [f"run:{name}" for name in names]
+    if dry_run:
+        return planned, [], []
+    deleted: list[str] = []
+    skipped: list[str] = []
+    for name in names:
+        try:
+            remote.delete(name)
+        except (DbmonError, OSError) as exc:
+            skipped.append(f"remote {name}: {exc}")
+            continue
+        deleted.append(f"run:{name}")
+    return planned, deleted, skipped
 
 
 def _record(session: Session, job: BackupJob, report: RetentionReport, actor: str) -> None:
@@ -208,6 +279,8 @@ def _record(session: Session, job: BackupJob, report: RetentionReport, actor: st
             "planned": [action.run_id for action in report.planned],
             "deleted": [action.run_id for action in report.deleted],
             "skipped": list(report.skipped),
+            "remote_planned": list(report.remote_planned),
+            "remote_deleted": list(report.remote_deleted),
             "dry_run": report.dry_run,
         },
     )

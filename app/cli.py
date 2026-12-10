@@ -27,6 +27,7 @@ from app.core.enums import Engine, RunStatus
 from app.core.errors import DbmonError
 from app.db import create_db_engine, create_tables
 from app.models import BackupJob, BackupRun, Server
+from app.services.alerts import notify_run_failure
 from app.services.audit import record_event
 from app.services.auth import (
     AuthError,
@@ -38,6 +39,7 @@ from app.services.auth import (
 from app.services.backup import resolve_tool_version, run_backup
 from app.services.integrity import IntegrityReport, check_destination
 from app.services.notifier import NotifierRegistry, outcome_event
+from app.services.restore_test import run_restore_test
 from app.services.retention import RetentionReport, apply_retention
 from app.services.runs import finish_run, log_path_for, start_run
 from app.services.runtime import load_execution
@@ -93,6 +95,11 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("job", help="Job name or numeric id")
     apply.add_argument("--dry-run", action="store_true", help="Print planned deletions only")
     apply.add_argument("--database-url")
+
+    restore_test = sub.add_parser("restore-test", help="Restore one run into a scratch database")
+    restore_test.add_argument("run_id", type=int)
+    restore_test.add_argument("--database-url")
+    restore_test.add_argument("--workdir")
 
     verify = sub.add_parser("verify", help="Check one run on every destination")
     verify.add_argument("run_id", type=int, help="Backup run id")
@@ -209,6 +216,12 @@ def run_backup_job(args: argparse.Namespace, settings: Settings) -> int:
                 size_bytes=outcome.size_bytes,
             )
         )
+        notify_run_failure(
+            session,
+            run=run,
+            job=job,
+            remote_failed=outcome.remote_status == "failed",
+        )
         retention_report: RetentionReport | None = None
         if outcome.status in {RunStatus.VERIFIED, RunStatus.VERIFIED_REMOTE}:
             retention_report = apply_retention(session, job, actor="cli")
@@ -234,11 +247,16 @@ def apply_retention_job(args: argparse.Namespace, settings: Settings) -> int:
     with Session(engine) as session:
         job = _find_job(session, args.job)
         job_name = job.name
-        report = apply_retention(session, job, actor="cli", dry_run=args.dry_run)
+        report = apply_retention(
+        session, job, actor="cli", dry_run=args.dry_run, settings=settings
+    )
     actions = report.planned if report.dry_run else report.deleted
     label = "Would delete" if report.dry_run else "Deleted"
     for action in actions:
         print(f"{label}: {action.artifact_path} (run {action.run_id})")
+    remote_actions = report.remote_planned if report.dry_run else report.remote_deleted
+    for action in remote_actions:
+        print(f"{label} remote: {action.split(':', 1)[1]} ({action.split(':', 1)[0]})")
     for skipped in report.skipped:
         print(f"Skipped: {skipped}", file=sys.stderr)
     if not actions:
@@ -372,6 +390,39 @@ def admin_totp(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def restore_test_run(args: argparse.Namespace, settings: Settings) -> int:
+    """Restore one run into a scratch database and compare it."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    with Session(engine) as session:
+        run = session.get(BackupRun, args.run_id)
+        if run is None:
+            print(f"Run {args.run_id} was not found.", file=sys.stderr)
+            return 2
+        job = session.get(BackupJob, run.job_id)
+        if job is None:
+            print(f"Job {run.job_id} was not found.", file=sys.stderr)
+            return 2
+        execution = load_execution(session, job, settings)
+        result = run_restore_test(
+            session=session,
+            run=run,
+            job=job,
+            execution=execution,
+            settings=(
+                settings.model_copy(update={"workdir": args.workdir})
+                if args.workdir
+                else settings
+            ),
+            remote=execution.remote,
+        )
+    print(f"Restore test for run {args.run_id}: {result.status}")
+    print(result.detail)
+    for problem in result.problems:
+        print(f"  - {problem}")
+    return 0 if result.passed else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -387,6 +438,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return admin_totp(args, settings)
         if args.command == "retention" and args.retention_command == "apply":
             return apply_retention_job(args, settings)
+        if args.command == "restore-test":
+            return restore_test_run(args, settings)
         if args.command == "verify":
             return verify_run(args, settings)
         if args.command == "integrity":

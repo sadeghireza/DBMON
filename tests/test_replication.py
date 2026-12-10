@@ -59,8 +59,8 @@ class DamagedAdapter(LocalStorageAdapter):
         super().__init__(root, min_size_bytes=10)
         self._damage = damage
 
-    def put(self, source: Path, name: str):
-        stored = super().put(source, name)
+    def put(self, source: Path, name: str, *, overwrite: bool = False):
+        stored = super().put(source, name, overwrite=overwrite)
         if not name.endswith(".dbmon.json"):
             path = Path(stored.artifact_path)
             path.write_bytes(self._damage(path.read_bytes()))

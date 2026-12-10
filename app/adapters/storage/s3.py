@@ -100,12 +100,14 @@ class S3StorageAdapter(StorageAdapter):
     def _reference(self, name: str) -> str:
         return f"s3://{self._bucket}/{self._key(name)}"
 
-    def put(self, source: Path, name: str) -> StoredArtifact:
+    def put(self, source: Path, name: str, *, overwrite: bool = False) -> StoredArtifact:
         client = self._client_factory()
         key = self._key(name)
         size_bytes = source.stat().st_size
         sha256 = sha256_file(source)
         try:
+            if not overwrite and self._exists(client, key):
+                raise StorageError(f"Artifact already exists: {name}")
             client.upload_file(str(source), self._bucket, key)
             head = client.head_object(Bucket=self._bucket, Key=key)
         except Exception as exc:  # botocore raises many client error types

@@ -2,6 +2,7 @@
 
 from app.models.tables import (
     AdminUser,
+    AlertDelivery,
     AuditEvent,
     AuthSession,
     BackupJob,
@@ -13,11 +14,13 @@ from app.models.tables import (
     RestoreRequest,
     Secret,
     Server,
+    TelegramSetting,
     utcnow,
 )
 
 __all__ = [
     "AdminUser",
+    "AlertDelivery",
     "AuditEvent",
     "AuthSession",
     "LoginAttempt",
@@ -29,5 +32,6 @@ __all__ = [
     "RestoreRequest",
     "Secret",
     "Server",
+    "TelegramSetting",
     "utcnow",
 ]

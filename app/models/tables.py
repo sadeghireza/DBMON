@@ -89,6 +89,10 @@ class BackupRun(SQLModel, table=True):
     remote_target: str | None = None
     remote_artifact_path: str | None = None
     remote_manifest_path: str | None = None
+    remote_status: str = Field(default="not_set")
+    restore_test_status: str | None = None
+    restore_tested_at: datetime | None = None
+    restore_test_error: str | None = None
     log_path: str | None = None
     error: str | None = None
 
@@ -164,6 +168,29 @@ class AuthSession(SQLModel, table=True):
     revoked_at: datetime | None = Field(default=None)
     ip: str = Field(default="")
     user_agent: str = Field(default="")
+
+
+class TelegramSetting(SQLModel, table=True):
+    """Telegram alert settings. The token and chat id live in secrets."""
+
+    __tablename__ = "telegram_settings"
+
+    id: int = Field(default=1, primary_key=True)
+    credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
+    enabled: bool = Field(default=True)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class AlertDelivery(SQLModel, table=True):
+    """One alert that was sent, keyed to prevent a repeat for a run."""
+
+    __tablename__ = "alert_deliveries"
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: str = Field(index=True)
+    run_id: int = Field(foreign_key="backup_runs.id", index=True)
+    detail: str = Field(default="")
+    sent_at: datetime = Field(default_factory=utcnow)
 
 
 class LoginAttempt(SQLModel, table=True):

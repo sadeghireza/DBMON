@@ -347,6 +347,33 @@ def test_run_checks_reports_local_and_manifest(client: TestClient) -> None:
     assert missing["manifest"] == "missing"
 
 
+def test_telegram_settings_are_write_only(
+    client: TestClient, monkeypatch
+) -> None:
+    from app.api.routers import alert_settings as alert_router
+
+    response = client.put(
+        "/api/settings/telegram",
+        json={"bot_token": "123:bot-token-value", "chat_id": "998877", "enabled": True},
+    )
+    assert response.status_code == 200
+    assert "bot-token-value" not in response.text
+    assert "998877" not in response.text
+    assert response.json()["configured"] is True
+
+    read = client.get("/api/settings/telegram")
+    assert "bot-token-value" not in read.text
+    assert "998877" not in read.text
+    assert read.json()["configured"] is True
+
+    monkeypatch.setattr(
+        alert_router, "send_test_message", lambda session: (True, "Test message sent.")
+    )
+    tested = client.post("/api/settings/telegram/test")
+    assert tested.status_code == 200
+    assert tested.json() == {"ok": True, "message": "Test message sent."}
+
+
 def test_destination_response_has_no_password_key(client: TestClient) -> None:
     body = client.post("/api/destinations", json=destination_payload()).json()
     assert "password" not in body

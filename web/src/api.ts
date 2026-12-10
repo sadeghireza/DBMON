@@ -69,8 +69,23 @@ export interface Run {
   size_bytes: number | null;
   sha256: string | null;
   artifact_path: string | null;
+  remote_status: string;
+  restore_test_status: string | null;
+  restore_tested_at: string | null;
   log_path: string | null;
   error: string | null;
+}
+
+export interface RestoreTestResult {
+  status: string;
+  detail: string;
+  tables_checked: number;
+  problems: string[];
+}
+
+export interface TelegramStatus {
+  configured: boolean;
+  enabled: boolean;
 }
 
 export interface RunHealth {
@@ -197,6 +212,17 @@ export const fetchServers = () => request<Server[]>("/api/servers");
 export const fetchDestinations = () => request<Destination[]>("/api/destinations");
 export const fetchJobs = () => request<Job[]>("/api/jobs");
 export const fetchRunHealth = (id: number) => request<RunHealth>(`/api/runs/${id}/checks`);
+export const restoreTestRun = (id: number) =>
+  request<RestoreTestResult>(`/api/runs/${id}/restore-test`, { method: "POST" });
+export const fetchTelegram = () => request<TelegramStatus>("/api/settings/telegram");
+export const saveTelegram = (input: {
+  bot_token?: string;
+  chat_id?: string;
+  enabled: boolean;
+}) =>
+  request<TelegramStatus>("/api/settings/telegram", { method: "PUT", body: body(input) });
+export const testTelegram = () =>
+  request<TestResult>("/api/settings/telegram/test", { method: "POST" });
 
 export const createServer = (input: ServerInput) =>
   request<Server>("/api/servers", { method: "POST", body: body(input) });

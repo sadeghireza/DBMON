@@ -8,7 +8,15 @@ from fastapi import FastAPI
 from sqlalchemy.engine import Engine
 
 from app import __version__
-from app.api.routers import auth, destinations, health, jobs, runs, servers
+from app.api.routers import (
+    alert_settings,
+    auth,
+    destinations,
+    health,
+    jobs,
+    runs,
+    servers,
+)
 from app.api.security import AuthGuardMiddleware, SecurityHeadersMiddleware
 from app.config import Settings, check_secret_key, get_settings
 from app.db import create_db_engine, create_tables
@@ -44,6 +52,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(destinations.router)
     app.include_router(jobs.router)
     app.include_router(runs.router)
+    app.include_router(alert_settings.router)
     return app
 
 
