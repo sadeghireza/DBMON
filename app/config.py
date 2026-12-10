@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,7 +21,7 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "sqlite:///./dbmon.db"
-    secret_key: str = ""
+    secret_key: SecretStr = SecretStr("")
     storage_root: str = "./backups"
     workdir: str = "./work"
     log_dir: str = "./logs"
@@ -39,6 +40,14 @@ class Settings(BaseSettings):
     ldap_group_viewer: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
+    sftp_port: int = 22
+    sftp_username: str = ""
+    sftp_password: SecretStr = SecretStr("")
+    sftp_key_file: str = ""
+    s3_endpoint_url: str = ""
+    s3_region: str = ""
+    s3_access_key_id: SecretStr = SecretStr("")
+    s3_secret_access_key: SecretStr = SecretStr("")
 
 
 def get_settings() -> Settings:

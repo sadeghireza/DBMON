@@ -318,6 +318,9 @@ class SchedulerDaemon:
                 storage=execution.storage,
                 workdir=Path(self._settings.workdir) / job.name,
                 log_path=log_path,
+                run_id=run.id or 0,
+                job_id=job.id or 0,
+                remote=execution.remote,
             )
         except Exception as exc:
             outcome = BackupOutcome(
@@ -350,7 +353,7 @@ class SchedulerDaemon:
             )
         )
         report.runs.append(job.name)
-        if outcome.status is RunStatus.VERIFIED:
+        if outcome.status in {RunStatus.VERIFIED, RunStatus.VERIFIED_REMOTE}:
             try:
                 apply_retention(session, job, actor=self._options.owner)
             except Exception:

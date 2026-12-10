@@ -52,6 +52,7 @@ class BackupJobSpec:
     server_id: int
     schedule_cron: str
     storage_target: str
+    remote_target: str | None = None
     timezone: str = "Asia/Tehran"
     retention_days: int = 30
     retention_copies: int = 7
@@ -73,6 +74,14 @@ class BackupArtifact:
     database: str
     created_at: datetime
     duration_seconds: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class StorageStat:
+    """Size and modified time of one stored object."""
+
+    size_bytes: int
+    modified_at: datetime
 
 
 @dataclass(frozen=True, slots=True)

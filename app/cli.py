@@ -20,19 +20,22 @@ from pathlib import Path
 
 from sqlmodel import Session, select
 
+from app.adapters.storage.factory import build_storage
 from app.config import Settings, get_settings
 from app.core.domain import DatabaseCredential
 from app.core.enums import Engine, RunStatus
 from app.core.errors import DbmonError
 from app.db import create_db_engine, create_tables
-from app.models import BackupJob, Server
+from app.models import BackupJob, BackupRun, Server
 from app.services.audit import record_event
-from app.services.backup import run_backup
+from app.services.backup import resolve_tool_version, run_backup
+from app.services.integrity import IntegrityReport, check_destination
 from app.services.notifier import NotifierRegistry, outcome_event
 from app.services.retention import RetentionReport, apply_retention
 from app.services.runs import finish_run, log_path_for, start_run
-from app.services.runtime import build_storage, load_execution
+from app.services.runtime import load_execution
 from app.services.secrets import SecretCipher, SecretKeyError, save_credential
+from app.services.verify_runs import DestinationCheck, check_run, destinations_for
 
 DEFAULT_PORTS = {Engine.POSTGRESQL.value: 5432, Engine.ORACLE.value: 1521}
 
@@ -64,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--storage-dir", help="Override the job storage target for local storage")
     run.add_argument("--workdir")
     run.add_argument("--log-dir")
+    run.add_argument("--remote", help="Second destination, for example sftp://host/path")
 
     retention = sub.add_parser("retention", help="Apply or preview retention")
     retention_sub = retention.add_subparsers(dest="retention_command", required=True)
@@ -71,6 +75,14 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("job", help="Job name or numeric id")
     apply.add_argument("--dry-run", action="store_true", help="Print planned deletions only")
     apply.add_argument("--database-url")
+
+    verify = sub.add_parser("verify", help="Check one run on every destination")
+    verify.add_argument("run_id", type=int, help="Backup run id")
+    verify.add_argument("--database-url")
+
+    integrity = sub.add_parser("integrity", help="Check every artifact in a destination")
+    integrity.add_argument("destination", help="Storage destination string")
+    integrity.add_argument("--database-url")
 
     return parser
 
@@ -137,11 +149,11 @@ def run_backup_job(args: argparse.Namespace, settings: Settings) -> int:
         job = _find_job(session, args.job)
         if not job.enabled:
             raise DbmonError(f"Job '{job.name}' is disabled.")
-        execution = load_execution(session, job, settings)
+        execution = load_execution(session, job, settings, remote_target=args.remote)
         if args.storage_dir:
             execution = replace(
                 execution,
-                storage=build_storage(args.storage_dir, settings.min_artifact_bytes),
+                storage=build_storage(args.storage_dir, settings),
             )
         log_dir = Path(args.log_dir or settings.log_dir)
         workdir = Path(args.workdir or settings.workdir) / job.name
@@ -156,6 +168,10 @@ def run_backup_job(args: argparse.Namespace, settings: Settings) -> int:
             storage=execution.storage,
             workdir=workdir,
             log_path=log_path,
+            run_id=run.id or 0,
+            job_id=job.id or 0,
+            remote=execution.remote,
+            tool_version=resolve_tool_version(execution.adapter, execution.server.version),
         )
         run = finish_run(session, run, outcome)
         record_event(
@@ -176,7 +192,7 @@ def run_backup_job(args: argparse.Namespace, settings: Settings) -> int:
             )
         )
         retention_report: RetentionReport | None = None
-        if outcome.status is RunStatus.VERIFIED:
+        if outcome.status in {RunStatus.VERIFIED, RunStatus.VERIFIED_REMOTE}:
             retention_report = apply_retention(session, job, actor="cli")
         run_id = run.id
         run_status = run.status
@@ -190,7 +206,8 @@ def run_backup_job(args: argparse.Namespace, settings: Settings) -> int:
         print(f"Retention deleted {len(retention_report.deleted)} old artifact(s).")
     if run_error:
         print(f"Error: {run_error}", file=sys.stderr)
-    return 0 if run_status in {RunStatus.SUCCEEDED.value, RunStatus.VERIFIED.value} else 1
+    good = {RunStatus.SUCCEEDED.value, RunStatus.VERIFIED.value, RunStatus.VERIFIED_REMOTE.value}
+    return 0 if run_status in good else 1
 
 
 def apply_retention_job(args: argparse.Namespace, settings: Settings) -> int:
@@ -215,6 +232,65 @@ def apply_retention_job(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _print_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> None:
+    widths = [len(header) for header in headers]
+    for row in rows:
+        for index, cell in enumerate(row):
+            widths[index] = max(widths[index], len(cell))
+    print("  ".join(header.ljust(widths[i]) for i, header in enumerate(headers)))
+    print("  ".join("-" * width for width in widths))
+    for row in rows:
+        print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)))
+
+
+def _destination_rows(checks: Sequence[DestinationCheck]) -> list[list[str]]:
+    return [
+        [
+            check.destination,
+            str(check.size_bytes) if check.size_bytes is not None else "-",
+            check.sha256 or "-",
+            check.health,
+        ]
+        for check in checks
+    ]
+
+
+def verify_run(args: argparse.Namespace, settings: Settings) -> int:
+    """Check one run against every destination it was copied to."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    with Session(engine) as session:
+        run = session.get(BackupRun, args.run_id)
+        if run is None:
+            print(f"Run {args.run_id} was not found.", file=sys.stderr)
+            return 2
+        job = session.get(BackupJob, run.job_id)
+        if job is None:
+            print(f"Job {run.job_id} for run {run.id} was not found.", file=sys.stderr)
+            return 2
+        storages = [build_storage(target, settings) for target in destinations_for(run, job)]
+        checks = check_run(run, job, storages)
+    _print_table(["destination", "size", "sha256", "health"], _destination_rows(checks))
+    return 0 if all(check.ok for check in checks) else 1
+
+
+def integrity_check(args: argparse.Namespace, settings: Settings) -> int:
+    """Check every artifact in one destination."""
+    report: IntegrityReport = check_destination(build_storage(args.destination, settings))
+    rows = [
+        [
+            entry.name,
+            "-" if entry.size_bytes is None else str(entry.size_bytes),
+            ",".join(entry.issues),
+        ]
+        for entry in report.bad
+    ]
+    if rows:
+        _print_table(["artifact", "size", "issues"], rows)
+    print(f"Integrity target={report.target} checked={report.checked} bad={len(report.bad)}")
+    return 0 if report.ok else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -226,6 +302,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_backup_job(args, settings)
         if args.command == "retention" and args.retention_command == "apply":
             return apply_retention_job(args, settings)
+        if args.command == "verify":
+            return verify_run(args, settings)
+        if args.command == "integrity":
+            return integrity_check(args, settings)
     except (DbmonError, SecretKeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

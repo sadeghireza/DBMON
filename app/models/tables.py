@@ -54,6 +54,7 @@ class BackupJob(SQLModel, table=True):
     server_id: int = Field(foreign_key="servers.id", index=True)
     schedule_cron: str
     storage_target: str
+    remote_target: str | None = Field(default=None)
     timezone: str = Field(default="Asia/Tehran")
     retention_days: int = Field(default=30, ge=0)
     retention_copies: int = Field(default=7, ge=1)
@@ -79,6 +80,9 @@ class BackupRun(SQLModel, table=True):
     sha256: str | None = None
     artifact_path: str | None = None
     manifest_path: str | None = None
+    remote_target: str | None = None
+    remote_artifact_path: str | None = None
+    remote_manifest_path: str | None = None
     log_path: str | None = None
     error: str | None = None
 

@@ -48,6 +48,9 @@ def finish_run(session: Session, run: BackupRun, outcome: BackupOutcome) -> Back
     run.sha256 = outcome.sha256
     run.artifact_path = outcome.artifact_path
     run.manifest_path = outcome.manifest_path
+    run.remote_target = outcome.remote_target
+    run.remote_artifact_path = outcome.remote_artifact_path
+    run.remote_manifest_path = outcome.remote_manifest_path
     run.error = outcome.error
     session.add(run)
     session.commit()

@@ -110,7 +110,8 @@ sudo -u dbmon /opt/dbmon/.venv/bin/dbmon backup run nightly-pg-prod
 ```
 
 Expected result: exit code 0, status `verified`, an artifact in the storage
-directory and a `<artifact>.sha256.json` manifest next to it.
+directory and a `<artifact>.dbmon.json` manifest next to it. With `--remote`,
+the status is `verified_remote` after the copy matches by size and SHA-256.
 
 Check the newest run:
 
@@ -209,3 +210,34 @@ request. The safety rules are in `docs/ARCHITECTURE.md`.
 | `missed_run` audit | The scheduler was down for more than 6 hours | Run the job by hand if a fresh backup is needed. |
 | `DBMON_SECRET_KEY is not set` | The environment file is not loaded | Check the systemd unit and the file permissions. |
 | Retention skips a file | Manifest is missing or outside the root | Inspect the path. Do not delete the file by hand without a backup. |
+| `manifest_missing` | The sidecar is absent | Run a new backup. Do not restore the artifact. |
+| `remote_copy_error` | The second destination refused the copy | Check SFTP access or the S3 keys and endpoint. The run is `failed`; no file was deleted. |
+
+## 8. Verify artifacts
+
+Check one run on every destination it was copied to:
+
+```bash
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon verify 42
+```
+
+The table shows destination, size, hash and health. Exit code 1 means at
+least one copy is not healthy.
+
+Check every artifact in one destination:
+
+```bash
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon integrity local:/var/lib/dbmon/backups
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon integrity s3://dbmon-backups/nightly
+```
+
+Run a backup with a second destination:
+
+```bash
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon backup run nightly-pg-prod \
+  --remote sftp://backup@backup.example.com:22/var/backups/dbmon
+```
+
+The SFTP password or key file, and the S3 keys, are read from the
+`DBMON_SFTP_*` and `DBMON_S3_*` environment variables. Keep them in the
+systemd environment file, not on the command line.

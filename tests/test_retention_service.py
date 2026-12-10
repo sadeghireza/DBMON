@@ -17,6 +17,8 @@ from app.services.retention import apply_retention
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
+from tests.conftest import write_test_manifest
+
 
 def utc(day: int) -> datetime:
     return datetime(2026, 1, day, 12, 0, tzinfo=UTC)
@@ -90,6 +92,12 @@ def add_run(
         created_at=utc(day),
     )
     stored = storage.store(artifact, f"day-{day}.dump")
+    write_test_manifest(
+        storage,
+        f"day-{day}.dump",
+        size_bytes=stored.size_bytes,
+        sha256=stored.sha256,
+    )
     with Session(engine) as session:
         artifact_path = Path(stored.artifact_path) if outside is None else outside
         run = BackupRun(

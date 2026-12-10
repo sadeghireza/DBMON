@@ -74,6 +74,14 @@ class ChecksumMismatch(StorageError):
         super().__init__(f"Checksum mismatch: expected {expected}, got {actual}.")
 
 
+class ManifestError(StorageError):
+    code = "manifest_error"
+
+
+class RemoteCopyError(StorageError):
+    code = "remote_copy_error"
+
+
 class RestoreError(DbmonError):
     code = "restore_error"
 

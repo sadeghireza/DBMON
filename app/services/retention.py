@@ -15,14 +15,18 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from app.core.artifact_manifest import MANIFEST_SUFFIX
 from app.core.domain import BucketRetentionPolicy, RunSnapshot
 from app.core.enums import RunStatus
 from app.core.retention import select_for_bucket_deletion
 from app.models import BackupJob, BackupRun
 from app.services.audit import record_event
 
-MANIFEST_SUFFIX = ".sha256.json"
-ACTIVE_STATUSES = (RunStatus.SUCCEEDED.value, RunStatus.VERIFIED.value)
+ACTIVE_STATUSES = (
+    RunStatus.SUCCEEDED.value,
+    RunStatus.VERIFIED.value,
+    RunStatus.VERIFIED_REMOTE.value,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +50,7 @@ class RetentionReport:
 
 def local_storage_root(storage_target: str) -> Path | None:
     """Return the local root of a storage target, or None for remote targets."""
-    if storage_target.startswith(("sftp:", "s3:")):
+    if storage_target.startswith(("sftp://", "sftp:", "s3://")):
         return None
     return Path(storage_target.removeprefix("local:")).resolve()
 
@@ -81,7 +85,7 @@ def _owned_paths(run: BackupRun, root: Path) -> tuple[Path, Path] | str:
         return "manifest cannot be read"
     if not isinstance(data, dict):
         return "manifest is not a JSON object"
-    if data.get("artifact") != artifact.name:
+    if data.get("artifact_name") != artifact.name:
         return "manifest names a different artifact"
     if not isinstance(data.get("sha256"), str):
         return "manifest has no SHA-256 value"

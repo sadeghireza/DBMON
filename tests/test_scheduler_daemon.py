@@ -26,7 +26,7 @@ from app.services.scheduler import (
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
-from tests.conftest import FakeCommandRunner
+from tests.conftest import FakeCommandRunner, write_test_manifest
 
 TEHRAN = "Asia/Tehran"
 
@@ -315,6 +315,12 @@ def test_failed_backup_does_not_delete_old_artifacts(
                 created_at=created,
             )
             stored = storage.store(artifact, f"old-{offset}.dump")
+            write_test_manifest(
+                storage,
+                f"old-{offset}.dump",
+                size_bytes=stored.size_bytes,
+                sha256=stored.sha256,
+            )
             session.add(
                 BackupRun(
                     job_id=job_id,

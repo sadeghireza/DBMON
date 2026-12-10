@@ -8,7 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from app.adapters.base import StorageAdapter
 from app.adapters.process import CommandResult, ProgressCallback
+from app.core.artifact_manifest import ArtifactManifest
 from app.core.domain import (
     BackupArtifact,
     DatabaseCredential,
@@ -16,6 +18,7 @@ from app.core.domain import (
 )
 from app.core.enums import Engine
 from app.core.errors import BackupTimeout
+from app.services.manifests import write_manifest
 
 
 @dataclass
@@ -124,3 +127,32 @@ def sample_artifact(tmp_path: Path) -> BackupArtifact:
         database="appdb",
         created_at=datetime.now(UTC),
     )
+
+
+def write_test_manifest(
+    storage: StorageAdapter,
+    artifact_name: str,
+    *,
+    size_bytes: int,
+    sha256: str,
+    job_id: int = 1,
+    run_id: int = 1,
+) -> ArtifactManifest:
+    """Write a valid manifest for a test artifact."""
+    moment = datetime.now(UTC)
+    manifest = ArtifactManifest(
+        artifact_name=artifact_name,
+        engine="postgresql",
+        engine_version="16",
+        server_id=1,
+        job_id=job_id,
+        run_id=run_id,
+        started_at=moment,
+        finished_at=moment,
+        size_bytes=size_bytes,
+        sha256=sha256,
+        destination=storage.target,
+        tool_version="16.3",
+    )
+    write_manifest(storage, manifest)
+    return manifest

@@ -90,26 +90,59 @@ backup, verify and restore methods raise `NotImplementedError` until piece 2.
 
 #### Storage interface
 
-`StorageAdapter` defines:
+Every destination implements one interface:
 
 ```python
-store(artifact, name) -> StoredArtifact
-verify(name) -> HealthReport
-exists(name) -> bool
-delete(name) -> None
+put(source: Path, name: str) -> StoredArtifact
+get(name: str, destination: Path) -> Path
+exists(name: str) -> bool
+stat(name: str) -> StorageStat
+list() -> list[str]
+delete(name: str) -> None
 ```
 
-The local adapter copies the artifact, computes the SHA-256 during the copy,
-compares it with the adapter result, rejects path traversal, and writes a
-manifest beside the artifact:
+`put` streams a local file into the destination and returns a reference. A
+reference never contains a credential.
 
-```
-<artifact>.sha256.json
-{artifact, size_bytes, sha256, engine, database, created_at, stored_at}
+Destinations:
+
+- local directory (`local:/path` or a plain path);
+- SFTP over paramiko (`sftp://user@host:port/path`), host keys checked
+  against the system known_hosts file;
+- S3 or S3-compatible storage (`s3://bucket/prefix`), with boto3, an optional
+  endpoint URL (MinIO) and an optional region.
+
+SFTP and S3 settings and credentials come from `DBMON_SFTP_*` and
+`DBMON_S3_*` environment variables. Secret values are `SecretStr` fields, so
+`repr(settings)` prints only `**********`.
+
+##### Manifest
+
+One JSON sidecar per artifact, named `<artifact>.dbmon.json`:
+
+```json
+{"format_version": 1, "artifact_name": "...", "engine": "postgresql",
+ "engine_version": "16", "server_id": 1, "job_id": 1, "run_id": 7,
+ "started_at": "...", "finished_at": "...", "size_bytes": 123,
+ "sha256": "...", "destination": "local:./backups", "tool_version": "16.3"}
 ```
 
-Verification recomputes the file hash and compares both size and hash with
-the manifest. SFTP and S3 are stubs behind the same interface.
+It is written before the artifact counts as healthy and read back on every
+verification. A missing manifest, an unparsable manifest, a different
+artifact name, a size or a hash mismatch means "not healthy". Retention
+deletes the manifest first and only when it names the same artifact.
+
+##### Second destination
+
+After a successful local store and verify, the scheduler copies the artifact
+and its manifest to the job remote destination, reads both back, and compares
+the size and SHA-256 of the remote file with the manifest. Only then is the
+run `verified_remote`. A failed copy keeps the run `failed` and deletes no
+file.
+
+`dbmon verify <run-id>` checks a run on every destination and prints a table
+of destination, size, hash and health. `dbmon integrity <destination>` checks
+every artifact in one destination and lists the bad ones.
 
 ## Job lifecycle
 
@@ -123,8 +156,9 @@ verified / succeeded -> failed   (a later verification failed)
 - `pending`: a run row exists but no command has started.
 - `running`: the engine command is in progress.
 - `succeeded`: the dump finished and the artifact was stored.
-- `verified`: size and SHA-256 match the manifest. This is the terminal good
-  state.
+- `verified`: size and SHA-256 match the manifest.
+- `verified_remote`: the local copy is verified and the remote copy matched
+  by size and SHA-256. This is the terminal good state for a remote job.
 - `failed`: a command exited non-zero, an adapter refused the work, or a
   health check failed.
 - `timed_out`: the command exceeded `DBMON_COMMAND_TIMEOUT_SECONDS`.
@@ -254,9 +288,14 @@ modules in `app/services` or `app/adapters`, selected by configuration.
 Time-zone aware scheduler daemon, database job locks, six-hour catch-up,
 daily/weekly/monthly retention, audit rows and notifier calls.
 
-**Next — Oracle and off-host copies.**
-Data Pump and RMAN backup, verify and restore; SFTP and S3 copy; Oracle
-version discovery through the database.
+**Piece 3 — Storage destinations (delivered).**
+One storage interface, working SFTP and S3-compatible destinations, a
+verified second copy per job, the `<artifact>.dbmon.json` manifest,
+`dbmon verify` and `dbmon integrity`.
+
+**Next — Oracle.**
+Data Pump and RMAN backup, verify and restore; Oracle version discovery
+through the database.
 
 **Piece 3 — Restore execution.**
 Approval API, restore worker, scratch target registry enforcement, restore

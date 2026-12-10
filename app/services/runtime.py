@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from sqlmodel import Session
 
@@ -11,9 +10,7 @@ from app.adapters.base import EngineAdapter, StorageAdapter
 from app.adapters.oracle import OracleAdapter
 from app.adapters.postgres import PostgresAdapter
 from app.adapters.process import SubprocessCommandRunner
-from app.adapters.storage.local import LocalStorageAdapter
-from app.adapters.storage.s3 import S3StorageAdapter
-from app.adapters.storage.sftp import SftpStorageAdapter
+from app.adapters.storage.factory import build_storage
 from app.config import Settings
 from app.core.domain import (
     BackupJobSpec,
@@ -36,18 +33,7 @@ class JobExecution:
     credential: DatabaseCredential
     adapter: EngineAdapter
     storage: StorageAdapter
-
-
-def build_storage(target: str, min_artifact_bytes: int) -> StorageAdapter:
-    """Create the storage adapter from a job target string."""
-    if target.startswith("sftp:"):
-        return SftpStorageAdapter(host=target.removeprefix("sftp:"), remote_path="/")
-    if target.startswith("s3:"):
-        return S3StorageAdapter(bucket=target.removeprefix("s3:"))
-    return LocalStorageAdapter(
-        Path(target.removeprefix("local:")),
-        min_size_bytes=min_artifact_bytes,
-    )
+    remote: StorageAdapter | None = None
 
 
 def build_adapter(server: Server, settings: Settings) -> EngineAdapter:
@@ -66,7 +52,13 @@ def build_adapter(server: Server, settings: Settings) -> EngineAdapter:
     raise DbmonError(f"Unsupported engine: {server.engine}")
 
 
-def load_execution(session: Session, job_row: BackupJob, settings: Settings) -> JobExecution:
+def load_execution(
+    session: Session,
+    job_row: BackupJob,
+    settings: Settings,
+    *,
+    remote_target: str | None = None,
+) -> JobExecution:
     """Load the server, credential and adapters for a job."""
     if job_row.id is None:
         raise DbmonError("The job has no database id.")
@@ -79,12 +71,14 @@ def load_execution(session: Session, job_row: BackupJob, settings: Settings) -> 
         raise DbmonError(f"Server '{server_row.name}' has no stored credential.")
     cipher = SecretCipher.from_environment()
     credential = load_credential(session, cipher, server_row.credential_ref)
+    target = remote_target or job_row.remote_target
     return JobExecution(
         job=job_to_domain(job_row),
         server=server_to_domain(server_row),
         credential=credential,
         adapter=build_adapter(server_row, settings),
-        storage=build_storage(job_row.storage_target, settings.min_artifact_bytes),
+        storage=build_storage(job_row.storage_target, settings),
+        remote=build_storage(target, settings) if target else None,
     )
 
 

@@ -13,7 +13,9 @@ from zoneinfo import ZoneInfo
 from app.core.domain import BucketRetentionPolicy, RetentionPolicy, RunSnapshot
 from app.core.enums import RunStatus
 
-KEEP_STATUSES = frozenset({RunStatus.SUCCEEDED, RunStatus.VERIFIED})
+KEEP_STATUSES = frozenset(
+    {RunStatus.SUCCEEDED, RunStatus.VERIFIED, RunStatus.VERIFIED_REMOTE}
+)
 BucketKey = tuple[object, ...]
 
 

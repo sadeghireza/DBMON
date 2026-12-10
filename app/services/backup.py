@@ -1,8 +1,8 @@
-"""Run one backup: dump, health check, checksum, storage copy.
+"""Run one backup: dump, store, manifest, verify, remote copy.
 
 The function catches expected failures and returns a status instead of
 raising, so the caller can always save a run row. Passwords never enter the
-log file.
+log file, the manifest or an error message.
 """
 
 from __future__ import annotations
@@ -12,13 +12,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.adapters.base import EngineAdapter, ProgressCallback, StorageAdapter
+from app.core.artifact_manifest import ArtifactManifest
 from app.core.domain import BackupArtifact, BackupJobSpec, DatabaseCredential, DatabaseServer
 from app.core.enums import RunStatus
 from app.core.errors import BackupTimeout, DbmonError
+from app.services.manifests import build_manifest, write_manifest
+from app.services.replication import RemoteCopyReport, copy_to_destination
 
 
 @dataclass(frozen=True, slots=True)
 class BackupOutcome:
+    """The terminal result of one backup run."""
+
     status: RunStatus
     started_at: datetime
     finished_at: datetime
@@ -26,6 +31,9 @@ class BackupOutcome:
     sha256: str | None = None
     artifact_path: str | None = None
     manifest_path: str | None = None
+    remote_target: str | None = None
+    remote_artifact_path: str | None = None
+    remote_manifest_path: str | None = None
     error: str | None = None
     duration_seconds: float = 0.0
 
@@ -55,6 +63,24 @@ class ProgressRecorder:
             log_line(self._log_path, f"progress bytes_written={bytes_written}")
 
 
+def resolve_tool_version(adapter: EngineAdapter, fallback: str) -> str:
+    """Read the tool version, or use the configured engine version."""
+    try:
+        return adapter.detect_version()
+    except (DbmonError, NotImplementedError, OSError, ValueError):
+        return fallback
+
+
+def _failed(started: datetime, error: str, **fields: object) -> BackupOutcome:
+    return BackupOutcome(
+        status=RunStatus.FAILED,
+        started_at=started,
+        finished_at=datetime.now(UTC),
+        error=error,
+        **fields,  # type: ignore[arg-type]
+    )
+
+
 def run_backup(
     job: BackupJobSpec,
     server: DatabaseServer,
@@ -64,10 +90,16 @@ def run_backup(
     workdir: Path,
     log_path: Path,
     progress: ProgressCallback | None = None,
+    *,
+    run_id: int = 0,
+    job_id: int = 0,
+    remote: StorageAdapter | None = None,
+    tool_version: str | None = None,
 ) -> BackupOutcome:
     """Execute one backup and return a terminal status.
 
-    Steps: dump, verify size, store the artifact, verify the stored manifest.
+    Steps: dump, store the artifact, write the manifest, verify the stored
+    copy, then copy to the remote destination and verify the copy.
     """
     started = datetime.now(UTC)
     log_line(log_path, f"start job={job.name} engine={server.engine.value} server={server.name}")
@@ -77,31 +109,66 @@ def run_backup(
         artifact = adapter.backup(server, credential, workdir, progress=callback)
         log_line(log_path, f"dump finished bytes={artifact.size_bytes}")
         stored = storage.store(artifact, f"{job.name}-{artifact.path.name}")
+        if stored.sha256 != artifact.sha256:
+            return _failed(
+                started,
+                "Stored artifact hash does not match the dump hash.",
+                artifact_path=stored.artifact_path,
+            )
         log_line(log_path, f"stored artifact={stored.artifact_path}")
+        manifest = build_manifest(
+            artifact_name=Path(stored.artifact_path).name,
+            engine=server.engine.value,
+            engine_version=server.version,
+            server_id=job.server_id,
+            job_id=job_id,
+            run_id=run_id,
+            started_at=started,
+            finished_at=artifact.created_at,
+            size_bytes=stored.size_bytes,
+            sha256=stored.sha256,
+            destination=storage.target,
+            tool_version=tool_version or resolve_tool_version(adapter, server.version),
+        )
+        write_manifest(storage, manifest)
+        log_line(log_path, f"manifest written destination={storage.target}")
         report = storage.verify(Path(stored.artifact_path).name)
         if not report.ok:
             codes = ",".join(report.issue_codes())
             log_line(log_path, f"health check failed codes={codes}")
-            return BackupOutcome(
-                status=RunStatus.FAILED,
-                started_at=started,
-                finished_at=datetime.now(UTC),
+            return _failed(
+                started,
+                f"Health check failed: {codes}",
                 size_bytes=report.size_bytes,
                 sha256=report.sha256,
                 artifact_path=stored.artifact_path,
                 manifest_path=stored.manifest_path,
-                error=f"Health check failed: {codes}",
             )
         log_line(log_path, f"verified sha256={report.sha256}")
-        return BackupOutcome(
-            status=RunStatus.VERIFIED,
-            started_at=started,
-            finished_at=datetime.now(UTC),
-            size_bytes=report.size_bytes,
-            sha256=report.sha256,
-            artifact_path=stored.artifact_path,
-            manifest_path=stored.manifest_path,
-            duration_seconds=artifact.duration_seconds,
+        if remote is None:
+            return _verified(started, artifact, stored, report.size_bytes, report.sha256)
+        copy = _copy_remote(remote, artifact, manifest, log_path)
+        if not copy.ok or copy.artifact_reference is None:
+            return _failed(
+                started,
+                "Remote copy failed: " + ",".join(copy.issues),
+                size_bytes=report.size_bytes,
+                sha256=report.sha256,
+                artifact_path=stored.artifact_path,
+                manifest_path=stored.manifest_path,
+                remote_target=remote.target,
+            )
+        log_line(log_path, f"remote copy verified target={remote.target}")
+        return _verified(
+            started,
+            artifact,
+            stored,
+            report.size_bytes,
+            report.sha256,
+            status=RunStatus.VERIFIED_REMOTE,
+            remote_target=remote.target,
+            remote_artifact_path=copy.artifact_reference,
+            remote_manifest_path=copy.manifest_reference,
         )
     except BackupTimeout as exc:
         log_line(log_path, f"timeout {exc}")
@@ -113,12 +180,54 @@ def run_backup(
         )
     except (DbmonError, NotImplementedError, OSError) as exc:
         log_line(log_path, f"failed {type(exc).__name__}: {exc}")
-        return BackupOutcome(
-            status=RunStatus.FAILED,
-            started_at=started,
-            finished_at=datetime.now(UTC),
-            error=str(exc),
+        return _failed(started, str(exc))
+
+
+def _copy_remote(
+    remote: StorageAdapter,
+    artifact: BackupArtifact,
+    manifest: ArtifactManifest,
+    log_path: Path,
+) -> RemoteCopyReport:
+    try:
+        return copy_to_destination(remote, artifact.path, manifest)
+    except (DbmonError, OSError) as exc:
+        log_line(log_path, f"remote copy failed {type(exc).__name__}: {exc}")
+        return RemoteCopyReport(
+            target=remote.target,
+            artifact_reference=None,
+            manifest_reference=None,
+            size_bytes=None,
+            sha256=None,
+            issues=(type(exc).__name__,),
         )
+
+
+def _verified(
+    started: datetime,
+    artifact: BackupArtifact,
+    stored,
+    size_bytes: int,
+    sha256: str,
+    *,
+    status: RunStatus = RunStatus.VERIFIED,
+    remote_target: str | None = None,
+    remote_artifact_path: str | None = None,
+    remote_manifest_path: str | None = None,
+) -> BackupOutcome:
+    return BackupOutcome(
+        status=status,
+        started_at=started,
+        finished_at=datetime.now(UTC),
+        size_bytes=size_bytes,
+        sha256=sha256,
+        artifact_path=stored.artifact_path,
+        manifest_path=stored.manifest_path,
+        remote_target=remote_target,
+        remote_artifact_path=remote_artifact_path,
+        remote_manifest_path=remote_manifest_path,
+        duration_seconds=artifact.duration_seconds,
+    )
 
 
 def artifact_name(outcome: BackupOutcome) -> str | None:
@@ -128,4 +237,12 @@ def artifact_name(outcome: BackupOutcome) -> str | None:
     return Path(outcome.artifact_path).name
 
 
-__all__ = ["BackupOutcome", "BackupArtifact", "ProgressRecorder", "log_line", "run_backup"]
+__all__ = [
+    "BackupOutcome",
+    "BackupArtifact",
+    "ProgressRecorder",
+    "artifact_name",
+    "log_line",
+    "resolve_tool_version",
+    "run_backup",
+]

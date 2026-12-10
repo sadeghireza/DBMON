@@ -24,7 +24,8 @@ class RunStatus(StrEnum):
     PENDING -> RUNNING -> SUCCEEDED -> VERIFIED
                        \\-> FAILED
                        \\-> TIMED_OUT
-    SUCCEEDED / VERIFIED -> FAILED when a later verification fails.
+    VERIFIED -> VERIFIED_REMOTE when the remote copy is verified.
+    SUCCEEDED / VERIFIED / VERIFIED_REMOTE -> FAILED on a later failure.
 
     Any terminal state may be replaced by a later verification result.
     """
@@ -33,6 +34,7 @@ class RunStatus(StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     VERIFIED = "verified"
+    VERIFIED_REMOTE = "verified_remote"
     FAILED = "failed"
     TIMED_OUT = "timed_out"
     EXPIRED = "expired"
@@ -42,6 +44,7 @@ TERMINAL_RUN_STATUSES = frozenset(
     {
         RunStatus.SUCCEEDED,
         RunStatus.VERIFIED,
+        RunStatus.VERIFIED_REMOTE,
         RunStatus.FAILED,
         RunStatus.TIMED_OUT,
         RunStatus.EXPIRED,
