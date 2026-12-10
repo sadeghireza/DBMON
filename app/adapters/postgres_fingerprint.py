@@ -11,7 +11,7 @@ from app.core.fingerprint import FINGERPRINT_SAMPLE_ROWS, SourceFingerprint, Tab
 
 SEPARATOR = chr(31)
 TABLE_LIST_SQL = (
-    "SELECT format('%I.%I', schemaname, relname) "
+    "SELECT schemaname || '.' || relname "
     "FROM pg_stat_user_tables ORDER BY 1"
 )
 STATEMENT_TIMEOUT_MS = 120000
@@ -32,9 +32,11 @@ def build_fingerprint_sql(tables: list[str]) -> str:
         selects.append(
             "SELECT '"
             + literal
-            + "' || chr(31) || count(*) || chr(31) || "
-            + "coalesce(md5(string_agg(x, '|' ORDER BY x)), '') "
-            + f"FROM (SELECT t::text AS x FROM {quoted} t LIMIT {FINGERPRINT_SAMPLE_ROWS}) s"
+            + "' || chr(31) || (SELECT count(*) FROM "
+            + quoted
+            + ") || chr(31) || "
+            + "(SELECT coalesce(md5(string_agg(x, '|' ORDER BY x)), '') "
+            + f"FROM (SELECT t::text AS x FROM {quoted} t LIMIT {FINGERPRINT_SAMPLE_ROWS}) s)"
         )
     return " UNION ALL ".join(selects)
 

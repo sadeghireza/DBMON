@@ -78,7 +78,8 @@ def source_fingerprint(
     try:
         return method(server, credential)
     except (DbmonError, NotImplementedError, OSError, ValueError) as exc:
-        log_line(log_path, f"fingerprint skipped {type(exc).__name__}")
+        detail = " ".join(str(exc).split())[:500]
+        log_line(log_path, f"fingerprint skipped {type(exc).__name__}: {detail}")
         return None
 
 
