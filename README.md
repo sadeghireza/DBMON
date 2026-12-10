@@ -178,6 +178,16 @@ npm run dev
 Vite proxies `/api` to `http://127.0.0.1:8000`. `npm run build` type-checks
 and builds the panel.
 
+Settings live in the panel under **Settings**:
+
+- **Servers**: source databases, with the user, password, tool path and TLS
+  mode. A password is written once and is never returned.
+- **Destinations**: local folders, SFTP servers and S3 or MinIO buckets. Each
+  has **Test connection**, which writes, reads back and deletes one probe
+  file. The same tab assigns a remote destination to each backup job.
+- **Runs**: status of every run, with **Check copies** for the local copy,
+  the manifest and the remote copy.
+
 ## Tests
 
 ```bash

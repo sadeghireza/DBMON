@@ -1,20 +1,20 @@
 import { useEffect, useState } from "react";
-import { fetchHealth, fetchRuns, fetchServers, type Health, type Run, type Server } from "./api";
+import { fetchHealth, type Health } from "./api";
+import { RunsPanel } from "./runs";
+import { DestinationsTab, ServersTab } from "./settings";
+
+type View = "settings" | "runs";
+type SettingsTab = "servers" | "destinations";
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
-  const [servers, setServers] = useState<Server[]>([]);
-  const [runs, setRuns] = useState<Run[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<View>("settings");
+  const [tab, setTab] = useState<SettingsTab>("servers");
 
   useEffect(() => {
-    Promise.all([fetchHealth(), fetchServers(), fetchRuns()])
-      .then(([healthData, serverData, runData]) => {
-        setHealth(healthData);
-        setServers(serverData);
-        setRuns(runData);
-      })
-      .catch((reason: unknown) => setError(String(reason)));
+    fetchHealth()
+      .then(setHealth)
+      .catch(() => setHealth(null));
   }, []);
 
   return (
@@ -23,79 +23,47 @@ export default function App() {
         <h1>DBMON</h1>
         <p className="subtitle">Database backup manager</p>
         <span className={health?.status === "ok" ? "badge ok" : "badge warn"}>
-          {health ? `${health.status} · v${health.version}` : "checking"}
+          {health ? `${health.status} · v${health.version}` : "offline"}
         </span>
       </header>
 
-      {error && <p className="error">API error: {error}</p>}
+      <nav className="views" aria-label="Sections">
+        <button
+          className={view === "settings" ? "view active" : "view"}
+          onClick={() => setView("settings")}
+        >
+          Settings
+        </button>
+        <button className={view === "runs" ? "view active" : "view"} onClick={() => setView("runs")}>
+          Runs
+        </button>
+      </nav>
 
-      <section>
-        <h2>Servers</h2>
-        {servers.length === 0 ? (
-          <p className="empty">No servers registered.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Engine</th>
-                <th>Version</th>
-                <th>Host</th>
-                <th>Database</th>
-                <th>Scratch</th>
-              </tr>
-            </thead>
-            <tbody>
-              {servers.map((server) => (
-                <tr key={server.id}>
-                  <td>{server.name}</td>
-                  <td>{server.engine}</td>
-                  <td>{server.version}</td>
-                  <td>
-                    {server.host}:{server.port}
-                  </td>
-                  <td>{server.database}</td>
-                  <td>{server.is_scratch ? "yes" : "no"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      <section>
-        <h2>Recent runs</h2>
-        {runs.length === 0 ? (
-          <p className="empty">No backup runs yet.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Job</th>
-                <th>Status</th>
-                <th>Started</th>
-                <th>Size</th>
-                <th>SHA-256</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((run) => (
-                <tr key={run.id}>
-                  <td>{run.id}</td>
-                  <td>{run.job_id}</td>
-                  <td>
-                    <span className={`status ${run.status}`}>{run.status}</span>
-                  </td>
-                  <td>{new Date(run.started_at).toLocaleString()}</td>
-                  <td>{run.size_bytes ? `${Math.round(run.size_bytes / 1024)} KiB` : "—"}</td>
-                  <td className="mono">{run.sha256 ? `${run.sha256.slice(0, 12)}…` : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+      {view === "settings" ? (
+        <>
+          <div className="tabs" role="tablist" aria-label="Settings">
+            <button
+              role="tab"
+              aria-selected={tab === "servers"}
+              className={tab === "servers" ? "tab active" : "tab"}
+              onClick={() => setTab("servers")}
+            >
+              Servers
+            </button>
+            <button
+              role="tab"
+              aria-selected={tab === "destinations"}
+              className={tab === "destinations" ? "tab active" : "tab"}
+              onClick={() => setTab("destinations")}
+            >
+              Destinations
+            </button>
+          </div>
+          {tab === "servers" ? <ServersTab /> : <DestinationsTab />}
+        </>
+      ) : (
+        <RunsPanel />
+      )}
     </main>
   );
 }

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from sqlalchemy.engine import Engine
 
 from app import __version__
-from app.api.routers import health, runs, servers
+from app.api.routers import destinations, health, jobs, runs, servers
 from app.config import Settings, get_settings
 from app.db import create_db_engine, create_tables
 
@@ -27,13 +27,15 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app = FastAPI(
         title="DBMON API",
         version=__version__,
-        description="Read-only API for servers and backup runs.",
+        description="Servers, storage destinations, backup jobs and runs.",
         lifespan=lifespan,
     )
     app.state.settings = config
     app.state.engine = db_engine
     app.include_router(health.router)
     app.include_router(servers.router)
+    app.include_router(destinations.router)
+    app.include_router(jobs.router)
     app.include_router(runs.router)
     return app
 

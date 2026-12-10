@@ -44,16 +44,19 @@ def build_boto3_client(
     region: str | None,
     access_key_id: str | None,
     secret_access_key: str | None,
+    path_style: bool = False,
 ) -> S3Client:
     """Create a boto3 S3 client from explicit values."""
     import boto3
+    from botocore.config import Config
 
     session = boto3.session.Session(
         aws_access_key_id=access_key_id or None,
         aws_secret_access_key=secret_access_key or None,
         region_name=region or None,
     )
-    return session.client("s3", endpoint_url=endpoint_url or None)
+    config = Config(s3={"addressing_style": "path"}) if path_style else None
+    return session.client("s3", endpoint_url=endpoint_url or None, config=config)
 
 
 class S3StorageAdapter(StorageAdapter):
@@ -68,6 +71,7 @@ class S3StorageAdapter(StorageAdapter):
         region: str | None = None,
         access_key_id: str | None = None,
         secret_access_key: str | None = None,
+        path_style: bool = False,
         client_factory: ClientFactory | None = None,
         min_size_bytes: int = 1024,
     ) -> None:
@@ -79,6 +83,7 @@ class S3StorageAdapter(StorageAdapter):
                 region=region,
                 access_key_id=access_key_id,
                 secret_access_key=secret_access_key,
+                path_style=path_style,
             )
         )
         self.min_size_bytes = min_size_bytes

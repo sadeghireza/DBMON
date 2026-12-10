@@ -213,7 +213,38 @@ request. The safety rules are in `docs/ARCHITECTURE.md`.
 | `manifest_missing` | The sidecar is absent | Run a new backup. Do not restore the artifact. |
 | `remote_copy_error` | The second destination refused the copy | Check SFTP access or the S3 keys and endpoint. The run is `failed`; no file was deleted. |
 
-## 8. Verify artifacts
+## 8. Add a second server as an SFTP destination
+
+Use the panel: **Settings → Destinations → Add destination**. These values
+are examples. Put your real host, user and key in the form; never commit
+them.
+
+1. Name: `backup-vps`
+2. Kind: `SFTP`
+3. Host: `backup.example.com`
+4. Port: `22`
+5. User: `dbmon`
+6. Remote base path: `/var/backups/dbmon`
+7. Password: the SFTP password, or leave it empty and set a key file path.
+8. Key file path: `/etc/dbmon/id_ed25519` (optional)
+9. Host key fingerprint: `SHA256:...` from `ssh-keygen -lf` on the second
+   server (optional, but recommended).
+
+Save, then press **Test connection**. DBMON writes one small probe file,
+reads it back, compares the bytes and deletes it. A green line means the
+path, key and rights work.
+
+Assign it to a job on the same tab under **Remote copies per job**. The next
+run copies the artifact after the local copy and manifest are healthy, then
+marks the run `verified_remote`.
+
+Run **Runs → Check copies** to read the local copy, the manifest and the
+remote copy again at any time.
+
+The same values can be set with the API: `POST /api/destinations`, then
+`PUT /api/jobs/<id>/remote` with `{"remote_destination_id": <id>}`.
+
+## 9. Verify artifacts
 
 Check one run on every destination it was copied to:
 

@@ -12,9 +12,52 @@ export interface Server {
   host: string;
   port: number;
   database: string;
+  username: string;
+  tool_path: string | null;
+  sslmode: string | null;
   is_scratch: boolean;
   enabled: boolean;
+  password_set: boolean;
   created_at: string;
+}
+
+export type ServerInput = Omit<
+  Server,
+  "id" | "password_set" | "created_at" | "tool_path" | "sslmode"
+> & {
+  tool_path: string;
+  sslmode: string;
+  password?: string;
+};
+
+export interface Destination {
+  id: number;
+  name: string;
+  kind: "local" | "sftp" | "s3";
+  path: string;
+  host: string;
+  port: number;
+  username: string;
+  key_file: string;
+  host_key_fingerprint: string;
+  bucket: string;
+  endpoint_url: string;
+  region: string;
+  path_style: boolean;
+  enabled: boolean;
+  secret_set: boolean;
+  created_at: string;
+}
+
+export type DestinationInput = Omit<Destination, "id" | "secret_set" | "created_at"> & {
+  secret?: string;
+};
+
+export interface Job {
+  id: number;
+  name: string;
+  server_id: number;
+  remote_destination_id: number | null;
 }
 
 export interface Run {
@@ -30,14 +73,110 @@ export interface Run {
   error: string | null;
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path);
-  if (!response.ok) {
-    throw new Error(`${path} returned ${response.status}`);
-  }
-  return (await response.json()) as T;
+export interface RunHealth {
+  run_id: number;
+  local: string;
+  remote: string;
+  manifest: string;
+  detail: string;
 }
 
-export const fetchHealth = () => getJson<Health>("/api/health");
-export const fetchServers = () => getJson<Server[]>("/api/servers");
-export const fetchRuns = () => getJson<Run[]>("/api/runs?limit=25");
+export interface TestResult {
+  ok: boolean;
+  message: string;
+}
+
+export class ApiError extends Error {
+  readonly fieldErrors: Record<string, string>;
+
+  constructor(message: string, fieldErrors: Record<string, string> = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+function fieldErrorsFrom(body: unknown): Record<string, string> {
+  if (!body || typeof body !== "object") {
+    return {};
+  }
+  const record = body as Record<string, unknown>;
+  const errors = record.errors;
+  if (errors && typeof errors === "object") {
+    const mapped: Record<string, string> = {};
+    for (const [key, value] of Object.entries(errors)) {
+      mapped[key] = String(value);
+    }
+    return mapped;
+  }
+  const detail = record.detail;
+  if (Array.isArray(detail)) {
+    const mapped: Record<string, string> = {};
+    for (const item of detail) {
+      const entry = item as { loc?: unknown[]; msg?: string };
+      const loc = entry.loc ?? [];
+      const field = String(loc[loc.length - 1] ?? "form");
+      mapped[field] = entry.msg ?? "Invalid value.";
+    }
+    return mapped;
+  }
+  if (typeof detail === "string") {
+    return { form: detail };
+  }
+  return {};
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  const text = await response.text();
+  const body: unknown = text ? JSON.parse(text) : null;
+  if (!response.ok) {
+    throw new ApiError(`${path} returned ${response.status}`, fieldErrorsFrom(body));
+  }
+  return body as T;
+}
+
+const body = (value: unknown) => JSON.stringify(value);
+
+export const fetchHealth = () => request<Health>("/api/health");
+export const fetchRuns = () => request<Run[]>("/api/runs?limit=25");
+export const fetchServers = () => request<Server[]>("/api/servers");
+export const fetchDestinations = () => request<Destination[]>("/api/destinations");
+export const fetchJobs = () => request<Job[]>("/api/jobs");
+export const fetchRunHealth = (id: number) => request<RunHealth>(`/api/runs/${id}/checks`);
+
+export const createServer = (input: ServerInput) =>
+  request<Server>("/api/servers", { method: "POST", body: body(input) });
+
+export const updateServer = (id: number, input: ServerInput) =>
+  request<Server>(`/api/servers/${id}`, { method: "PUT", body: body(input) });
+
+export const deleteServer = (id: number) =>
+  request<void>(`/api/servers/${id}`, { method: "DELETE" });
+
+export const createDestination = (input: DestinationInput) =>
+  request<Destination>("/api/destinations", { method: "POST", body: body(input) });
+
+export const updateDestination = (id: number, input: DestinationInput) =>
+  request<Destination>(`/api/destinations/${id}`, { method: "PUT", body: body(input) });
+
+export const deleteDestination = (id: number) =>
+  request<void>(`/api/destinations/${id}`, { method: "DELETE" });
+
+export const testDestination = (id: number) =>
+  request<TestResult>(`/api/destinations/${id}/test`, { method: "POST" });
+
+export const setJobRemote = (id: number, remoteDestinationId: number | null) =>
+  request<Job>(`/api/jobs/${id}/remote`, {
+    method: "PUT",
+    body: body({ remote_destination_id: remoteDestinationId }),
+  });

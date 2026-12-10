@@ -22,6 +22,7 @@ def test_alembic_upgrade_creates_the_schema(tmp_path: Path, monkeypatch) -> None
         "audit_events",
         "backup_jobs",
         "backup_runs",
+        "destinations",
         "job_locks",
         "job_schedules",
         "restore_requests",

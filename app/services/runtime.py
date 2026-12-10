@@ -20,6 +20,7 @@ from app.core.domain import (
 from app.core.enums import Engine
 from app.core.errors import DbmonError
 from app.models import BackupJob, Server
+from app.services.destinations import job_remote_storage
 from app.services.records import job_to_domain, server_to_domain
 from app.services.secrets import SecretCipher, load_credential
 
@@ -39,13 +40,23 @@ class JobExecution:
 def build_adapter(server: Server, settings: Settings) -> EngineAdapter:
     """Create the engine adapter for a registered server."""
     runner = SubprocessCommandRunner()
+    sslmode = server.sslmode or settings.pg_sslmode
+    if server.engine == Engine.POSTGRESQL.value and server.tool_path:
+        return PostgresAdapter(
+            runner,
+            dump_path=server.tool_path,
+            version=server.version,
+            command_timeout_seconds=settings.command_timeout_seconds,
+            min_artifact_bytes=settings.min_artifact_bytes,
+            sslmode=sslmode,
+        )
     if server.engine == Engine.POSTGRESQL.value:
         return PostgresAdapter.for_version(
             runner,
             server.version,
             command_timeout_seconds=settings.command_timeout_seconds,
             min_artifact_bytes=settings.min_artifact_bytes,
-            sslmode=settings.pg_sslmode,
+            sslmode=sslmode,
         )
     if server.engine == Engine.ORACLE.value:
         return OracleAdapter.for_version(runner, server.version)
@@ -71,14 +82,18 @@ def load_execution(
         raise DbmonError(f"Server '{server_row.name}' has no stored credential.")
     cipher = SecretCipher.from_environment()
     credential = load_credential(session, cipher, server_row.credential_ref)
-    target = remote_target or job_row.remote_target
+    remote = (
+        build_storage(remote_target, settings)
+        if remote_target
+        else job_remote_storage(session, job_row, settings)
+    )
     return JobExecution(
         job=job_to_domain(job_row),
         server=server_to_domain(server_row),
         credential=credential,
         adapter=build_adapter(server_row, settings),
         storage=build_storage(job_row.storage_target, settings),
-        remote=build_storage(target, settings) if target else None,
+        remote=remote,
     )
 
 

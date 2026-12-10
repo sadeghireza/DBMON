@@ -38,6 +38,9 @@ class Server(SQLModel, table=True):
     host: str
     port: int
     database: str
+    username: str = Field(default="")
+    tool_path: str | None = Field(default=None)
+    sslmode: str | None = Field(default=None)
     credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
     is_scratch: bool = Field(default=False)
     enabled: bool = Field(default=True)
@@ -55,6 +58,9 @@ class BackupJob(SQLModel, table=True):
     schedule_cron: str
     storage_target: str
     remote_target: str | None = Field(default=None)
+    remote_destination_id: int | None = Field(
+        default=None, foreign_key="destinations.id", index=True
+    )
     timezone: str = Field(default="Asia/Tehran")
     retention_days: int = Field(default=30, ge=0)
     retention_copies: int = Field(default=7, ge=1)
@@ -102,6 +108,29 @@ class RestoreRequest(SQLModel, table=True):
     approved_by: str | None = None
     approved_at: datetime | None = None
     result: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Destination(SQLModel, table=True):
+    """A saved storage destination. Secrets live in the secrets table."""
+
+    __tablename__ = "destinations"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    kind: str
+    path: str = Field(default="")
+    host: str = Field(default="")
+    port: int = Field(default=22)
+    username: str = Field(default="")
+    key_file: str = Field(default="")
+    host_key_fingerprint: str = Field(default="")
+    bucket: str = Field(default="")
+    endpoint_url: str = Field(default="")
+    region: str = Field(default="")
+    path_style: bool = Field(default=False)
+    credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
+    enabled: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
 
 

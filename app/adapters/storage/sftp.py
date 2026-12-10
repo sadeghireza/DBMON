@@ -10,6 +10,8 @@ server's key to known_hosts before you enable this destination.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import posixpath
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -55,6 +57,7 @@ class ParamikoSftpClient:
         username: str | None,
         password: str | None,
         key_filename: str | None,
+        host_key_fingerprint: str | None = None,
     ) -> None:
         import paramiko
 
@@ -71,6 +74,13 @@ class ParamikoSftpClient:
             look_for_keys=False,
             allow_agent=False,
         )
+        fingerprint = _fingerprint(self._client.get_transport().get_remote_server_key())
+        expected = _normalise_fingerprint(host_key_fingerprint)
+        if expected and fingerprint != expected:
+            self._client.close()
+            raise StorageError(
+                f"SFTP host key fingerprint is {fingerprint}, expected {expected}."
+            )
         self._sftp = self._client.open_sftp()
 
     def put(self, localpath: str, remotepath: str) -> object:
@@ -95,6 +105,21 @@ class ParamikoSftpClient:
             self._client.close()
 
 
+def _fingerprint(key: object) -> str:
+    """Return the SHA256 fingerprint of a paramiko public key."""
+    digest = hashlib.sha256(key.asbytes()).digest()  # type: ignore[attr-defined]
+    return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
+
+
+def _normalise_fingerprint(value: str | None) -> str:
+    if not value:
+        return ""
+    text = value.strip()
+    if text.startswith("SHA256:"):
+        text = text[len("SHA256:") :]
+    return text.rstrip("=")
+
+
 class SftpStorageAdapter(StorageAdapter):
     """Keep artifacts in one directory on an SFTP server."""
 
@@ -107,6 +132,7 @@ class SftpStorageAdapter(StorageAdapter):
         username: str | None = None,
         password: str | None = None,
         key_filename: str | None = None,
+        host_key_fingerprint: str | None = None,
         client_factory: ClientFactory | None = None,
         min_size_bytes: int = 1024,
     ) -> None:
@@ -116,6 +142,7 @@ class SftpStorageAdapter(StorageAdapter):
         self._username = username
         self._password = password
         self._key_filename = key_filename
+        self._host_key_fingerprint = host_key_fingerprint
         self._client_factory = client_factory
         self.min_size_bytes = min_size_bytes
         user = f"{username}@" if username else ""
@@ -133,6 +160,7 @@ class SftpStorageAdapter(StorageAdapter):
             self._username,
             self._password,
             self._key_filename,
+            self._host_key_fingerprint,
         )
 
     @contextmanager
