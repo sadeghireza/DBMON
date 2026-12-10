@@ -211,6 +211,59 @@ class RestoreTestRead(BaseModel):
     problems: list[str] = Field(default_factory=list)
 
 
+class EmailRead(BaseModel):
+    configured: bool
+    enabled: bool = True
+    host: str = ""
+    port: int = 587
+    username: str = ""
+    from_address: str = ""
+    to_address: str = ""
+    use_tls: bool = True
+    password_set: bool = False
+
+
+class EmailUpdate(BaseModel):
+    host: str = Field(default="", max_length=255)
+    port: int = Field(default=587, ge=1, le=65535)
+    username: str = Field(default="", max_length=200)
+    password: str | None = Field(default=None, max_length=500)
+    from_address: str = Field(default="", max_length=255)
+    to_address: str = Field(default="", max_length=255)
+    use_tls: bool = True
+    enabled: bool = True
+
+
+class WebhookRead(BaseModel):
+    configured: bool
+    enabled: bool = True
+    url: str = ""
+    secret_set: bool = False
+
+
+class WebhookUpdate(BaseModel):
+    url: str = Field(default="", max_length=1000)
+    secret: str | None = Field(default=None, max_length=500)
+    enabled: bool = True
+
+
+class SmsRead(BaseModel):
+    configured: bool = False
+    enabled: bool = True
+    provider: str = ""
+    account_id: str = ""
+    from_number: str = ""
+    secret_set: bool = False
+
+
+class SmsUpdate(BaseModel):
+    provider: str = Field(default="", max_length=100)
+    account_id: str = Field(default="", max_length=200)
+    from_number: str = Field(default="", max_length=50)
+    password: str | None = Field(default=None, max_length=500)
+    enabled: bool = True
+
+
 class TelegramRead(BaseModel):
     configured: bool
     enabled: bool

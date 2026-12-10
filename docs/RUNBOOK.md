@@ -297,9 +297,11 @@ server, without a second server. The safety rules are in
 
 ## 10. Set up alerts
 
-DBMON sends one Telegram message for a failed backup, a failed restore test
-and a missing remote copy. A repeated event for the same run is not sent
-again.
+DBMON sends one message for a failed backup, a failed restore test and a
+missing remote copy. Telegram, email and webhook are separate channels; a
+repeated event for the same run is not sent again to the same channel. SMS
+is present as an interface only and is not configured. Email and webhook
+steps are in sections 11 and 12.
 
 1. In Telegram, talk to `@BotFather`: send `/newbot`, choose a name, and copy
 the token. Placeholder: `123456789:AAExampleTokenDoNotUse`.
@@ -335,6 +337,69 @@ backup produces one message even if the scheduler retries the job.
 If no message arrives, check that the bot is a member of the chat, that the
 token is current, and that `DBMON_SECRET_KEY` did not change after the token
 was saved.
+
+## 11. Set up email alerts
+
+Use an SMTP relay that accepts mail from the DBMON host.
+
+1. Open **Settings → Alerts** and find **Email alerts**.
+2. Fill in the SMTP host, port, user and password. Placeholders:
+   `smtp.example.com`, `587`, `dbmon@example.com`.
+3. Set **From address** and **To address**. The to address receives every
+   alert.
+4. Keep **TLS** on for STARTTLS on port 587. Turn it off only for a relay on
+   the same host that does not offer TLS.
+5. Keep **Enabled** on, press **Save email**, then **Send test email**.
+
+The password is encrypted with `DBMON_SECRET_KEY` and is never returned by
+the API. `GET /api/settings/email` reports `password_set` only. The same
+events as Telegram go to this mailbox: failed backup, failed restore test
+and missing remote copy. Each channel records its own delivery, so email
+and Telegram each send once and a broken email server does not stop
+Telegram.
+
+The API form is the same:
+
+```bash
+curl -b cookies.txt -X PUT http://127.0.0.1:8000/api/settings/email \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: <token>" \
+  -d '{"host":"smtp.example.com","port":587,"username":"dbmon@example.com","password":"<smtp-password>","from_address":"dbmon@example.com","to_address":"ops@example.com","use_tls":true,"enabled":true}'
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/settings/email/test \
+  -H "X-CSRF-Token: <token>"
+```
+
+## 12. Set up a webhook
+
+A webhook receives a small JSON body for the same events.
+
+1. Open **Settings → Alerts** and find **Webhook alerts**.
+2. Set the URL. It must start with `http://` or `https://`. Placeholder:
+   `https://hooks.example.com/dbmon`.
+3. Optional: set a shared secret. DBMON sends
+   `X-DBMON-Signature: sha256=<hex>` when a secret is set. The hex value is
+   HMAC-SHA256 over the exact request body, keyed with the shared secret.
+4. Keep **Enabled** on, press **Save webhook**, then **Send test webhook**.
+
+The body has these fields:
+
+```json
+{"detail":"exit code 1","event":"backup_failed","job_name":"nightly-pg-prod","run_id":12,"status":"failed","time":"2026-12-10T02:00:00+00:00"}
+```
+
+`time` is UTC. The request has a 10 second timeout and one retry. A failed
+webhook is recorded with status `failed` and does not block the other
+channels. Check a signature with Python:
+
+```bash
+python3 - <<'PY'
+import hashlib, hmac
+body = b'{"detail":"test message","event":"test","job_name":"test","run_id":0,"status":"ok","time":"2026-01-01T00:00:00+00:00"}'
+print("sha256=" + hmac.new(b"<shared-secret>", body, hashlib.sha256).hexdigest())
+PY
+```
+
+SMS is not configured. The provider interface and the settings fields exist,
+but DBMON sends no text message until a site adds a provider.
 
 ## 7. Common failures
 

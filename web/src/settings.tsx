@@ -2,9 +2,17 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   ApiError,
   createDestination,
+  fetchEmail,
+  fetchSms,
   fetchTelegram,
+  fetchWebhook,
+  saveEmail,
+  saveSms,
   saveTelegram,
+  saveWebhook,
+  testEmail,
   testTelegram,
+  testWebhook,
   createServer,
   deleteDestination,
   deleteServer,
@@ -20,8 +28,11 @@ import {
   type Job,
   type Server,
   type ServerInput,
+  type EmailStatus,
+  type SmsStatus,
   type TelegramStatus,
   type TestResult,
+  type WebhookStatus,
 } from "./api";
 
 type Editor<T> = { mode: "closed" } | { mode: "new" } | { mode: "edit"; row: T };
@@ -906,7 +917,7 @@ export function AlertsTab() {
   };
 
   return (
-    <div className="layout single">
+    <div className="stack">
       <section className="panel">
         <div className="panel-head">
           <h3>Telegram alerts</h3>
@@ -981,6 +992,411 @@ export function AlertsTab() {
           </div>
         </form>
       </section>
+      <EmailAlerts />
+      <WebhookAlerts />
+      <SmsAlerts />
     </div>
+  );
+}
+
+function EmailAlerts() {
+  const [status, setStatus] = useState<EmailStatus | null>(null);
+  const [form, setForm] = useState({
+    host: "",
+    port: "587",
+    username: "",
+    password: "",
+    from_address: "",
+    to_address: "",
+    use_tls: true,
+    enabled: true,
+  });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = () => {
+    fetchEmail()
+      .then((current) => {
+        setStatus(current);
+        setForm({
+          host: current.host,
+          port: String(current.port),
+          username: current.username,
+          password: "",
+          from_address: current.from_address,
+          to_address: current.to_address,
+          use_tls: current.use_tls,
+          enabled: current.enabled,
+        });
+      })
+      .catch((reason: unknown) => setErrors({ form: messageOf(reason) }));
+  };
+
+  useEffect(load, []);
+
+  const set = (key: keyof typeof form, value: string | boolean) =>
+    setForm((current) => ({ ...current, [key]: value }));
+
+  const save = async () => {
+    setBusy(true);
+    setErrors({});
+    setNotice(null);
+    try {
+      const current = await saveEmail({
+        ...form,
+        port: Number(form.port),
+        ...(form.password ? { password: form.password } : {}),
+      });
+      setStatus(current);
+      setForm((value) => ({ ...value, password: "" }));
+      setNotice("Email settings saved. The password is never shown again.");
+    } catch (failure) {
+      setErrors(fieldErrorsOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = async () => {
+    setBusy(true);
+    setErrors({});
+    setNotice(null);
+    try {
+      const result = await testEmail();
+      if (result.ok) {
+        setNotice(result.message);
+      } else {
+        setErrors({ form: result.message });
+      }
+    } catch (failure) {
+      setErrors(fieldErrorsOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h3>Email alerts</h3>
+        <StatePill
+          ok={Boolean(status?.configured)}
+          label={status?.configured ? "configured" : "not configured"}
+        />
+      </div>
+      <p className="panel-hint">
+        SMTP mail for the same events as Telegram. The password is stored encrypted and never
+        returned.
+      </p>
+      {errors.form && <p className="error">{errors.form}</p>}
+      {notice && <p className="notice">{notice}</p>}
+      <form
+        className="editor"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="grid">
+          <Field label="SMTP host" error={errors.host}>
+            <input value={form.host} onChange={(event) => set("host", event.target.value)} />
+          </Field>
+          <Field label="Port" error={errors.port}>
+            <input
+              inputMode="numeric"
+              value={form.port}
+              onChange={(event) => set("port", event.target.value)}
+            />
+          </Field>
+          <Field label="User" error={errors.username}>
+            <input
+              value={form.username}
+              onChange={(event) => set("username", event.target.value)}
+            />
+          </Field>
+          <Field
+            label="Password"
+            hint={status?.password_set ? "Stored. Leave empty to keep it." : "Stored encrypted."}
+            error={errors.password}
+          >
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={form.password}
+              placeholder={status?.password_set ? "•••••••• set" : ""}
+              onChange={(event) => set("password", event.target.value)}
+            />
+          </Field>
+          <Field label="From address" error={errors.from_address}>
+            <input
+              value={form.from_address}
+              onChange={(event) => set("from_address", event.target.value)}
+            />
+          </Field>
+          <Field label="To address" error={errors.to_address}>
+            <input
+              value={form.to_address}
+              onChange={(event) => set("to_address", event.target.value)}
+            />
+          </Field>
+          <Field label="TLS" hint="Use STARTTLS on the SMTP connection.">
+            <input
+              type="checkbox"
+              checked={form.use_tls}
+              onChange={(event) => set("use_tls", event.target.checked)}
+            />
+          </Field>
+          <Field label="Enabled">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(event) => set("enabled", event.target.checked)}
+            />
+          </Field>
+        </div>
+        <div className="editor-actions">
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? "Saving…" : "Save email"}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy || !status?.configured}
+            onClick={() => void test()}
+          >
+            Send test email
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function WebhookAlerts() {
+  const [status, setStatus] = useState<WebhookStatus | null>(null);
+  const [url, setUrl] = useState("");
+  const [secret, setSecret] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchWebhook()
+      .then((current) => {
+        setStatus(current);
+        setUrl(current.url);
+        setEnabled(current.enabled);
+      })
+      .catch((reason: unknown) => setErrors({ form: messageOf(reason) }));
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setErrors({});
+    setNotice(null);
+    try {
+      const current = await saveWebhook({
+        url,
+        enabled,
+        ...(secret ? { secret } : {}),
+      });
+      setStatus(current);
+      setSecret("");
+      setNotice("Webhook saved. The shared secret is never shown again.");
+    } catch (failure) {
+      setErrors(fieldErrorsOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = async () => {
+    setBusy(true);
+    setErrors({});
+    setNotice(null);
+    try {
+      const result = await testWebhook();
+      if (result.ok) {
+        setNotice(result.message);
+      } else {
+        setErrors({ form: result.message });
+      }
+    } catch (failure) {
+      setErrors(fieldErrorsOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h3>Webhook alerts</h3>
+        <StatePill
+          ok={Boolean(status?.configured)}
+          label={status?.configured ? "configured" : "not configured"}
+        />
+      </div>
+      <p className="panel-hint">
+        DBMON posts a small JSON body to this URL. With a shared secret it adds an
+        X-DBMON-Signature header. One retry, then the channel fails alone.
+      </p>
+      {errors.form && <p className="error">{errors.form}</p>}
+      {notice && <p className="notice">{notice}</p>}
+      <form
+        className="editor"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="grid">
+          <Field label="URL" error={errors.url} wide>
+            <input
+              className="mono"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+            />
+          </Field>
+          <Field
+            label="Shared secret"
+            hint={status?.secret_set ? "Stored. Leave empty to keep it." : "Optional. Stored encrypted."}
+            error={errors.secret}
+            wide
+          >
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={secret}
+              placeholder={status?.secret_set ? "•••••••• set" : ""}
+              onChange={(event) => setSecret(event.target.value)}
+            />
+          </Field>
+          <Field label="Enabled">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(event) => setEnabled(event.target.checked)}
+            />
+          </Field>
+        </div>
+        <div className="editor-actions">
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? "Saving…" : "Save webhook"}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy || !status?.configured}
+            onClick={() => void test()}
+          >
+            Send test webhook
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function SmsAlerts() {
+  const [status, setStatus] = useState<SmsStatus | null>(null);
+  const [provider, setProvider] = useState("");
+  const [accountId, setAccountId] = useState("");
+  const [fromNumber, setFromNumber] = useState("");
+  const [password, setPassword] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchSms()
+      .then((current) => {
+        setStatus(current);
+        setProvider(current.provider);
+        setAccountId(current.account_id);
+        setFromNumber(current.from_number);
+        setEnabled(current.enabled);
+      })
+      .catch((reason: unknown) => setErrors({ form: messageOf(reason) }));
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setErrors({});
+    setNotice(null);
+    try {
+      const current = await saveSms({
+        provider,
+        account_id: accountId,
+        from_number: fromNumber,
+        enabled,
+        ...(password ? { password } : {}),
+      });
+      setStatus(current);
+      setPassword("");
+      setNotice("SMS fields saved. No provider is installed yet.");
+    } catch (failure) {
+      setErrors(fieldErrorsOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h3>SMS alerts</h3>
+        <StatePill ok={false} label="not configured" />
+      </div>
+      <p className="panel-hint">
+        The provider interface is ready, but no SMS provider is installed. Messages are not sent
+        until a site adds one.
+      </p>
+      {errors.form && <p className="error">{errors.form}</p>}
+      {notice && <p className="notice">{notice}</p>}
+      <form
+        className="editor"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="grid">
+          <Field label="Provider" hint="No provider name is active." error={errors.provider}>
+            <input value={provider} onChange={(event) => setProvider(event.target.value)} />
+          </Field>
+          <Field label="Account id" error={errors.account_id}>
+            <input value={accountId} onChange={(event) => setAccountId(event.target.value)} />
+          </Field>
+          <Field label="From number" error={errors.from_number}>
+            <input value={fromNumber} onChange={(event) => setFromNumber(event.target.value)} />
+          </Field>
+          <Field label="Password or token" hint="Stored encrypted." error={errors.password}>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              placeholder={status?.secret_set ? "•••••••• set" : ""}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </Field>
+          <Field label="Enabled">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(event) => setEnabled(event.target.checked)}
+            />
+          </Field>
+        </div>
+        <div className="editor-actions">
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? "Saving…" : "Save SMS fields"}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }

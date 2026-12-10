@@ -14,6 +14,7 @@ from app.api.routers import (
     destinations,
     health,
     jobs,
+    notifications,
     runs,
     servers,
 )
@@ -53,6 +54,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(jobs.router)
     app.include_router(runs.router)
     app.include_router(alert_settings.router)
+    app.include_router(notifications.router)
     return app
 
 

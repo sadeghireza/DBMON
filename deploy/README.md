@@ -1,31 +1,38 @@
 # Deployment
 
-Docker is not required. A plain service account and a Python virtual
-environment are enough.
+Docker is not required. A plain Python virtual environment is enough.
 
-1. Create the `dbmon` system user and the directories:
-   - `/opt/dbmon` for the code and the virtual environment
-   - `/var/lib/dbmon` for the database, backups, work and logs
+Both units run as **root** by default, because a fresh install has no
+service account and the virtual environment may point into `/root`. They do
+not hide `/root` (`ProtectHome` is off), so the interpreter can start. If you
+want a service account, create it, give it read access to `/opt/dbmon` and
+the environment file, then add `User=` and `Group=` to both units.
+
+1. Create `/opt/dbmon` for the code and the virtual environment, and
+   `/var/lib/dbmon` if you keep the database, backups, work and logs there.
 2. Install the application with `pip install .` in a virtual environment.
-3. Copy `.env.example` to `/etc/dbmon/dbmon.env`, set `DBMON_SECRET_KEY`, the
-   database URL and the version-specific tool paths. Restrict the file to the
-   service user (`chmod 600`).
+3. Copy `.env.example` to the environment file, set `DBMON_SECRET_KEY`, the
+   database URL and the version-specific tool paths. Restrict the file
+   (`chmod 600`).
+   - API unit: `/etc/dbmon/dbmon.env`
+   - scheduler unit: `/opt/dbmon/.env`
+   Keep the two files in sync, or point both units at one file.
 4. Run `alembic upgrade head`.
 5. Install both units and start them:
    - `systemd/dbmon-api.service`
    - `systemd/dbmon-scheduler.service`
-6. Put an authenticated reverse proxy in front of the API until the auth piece
-   is delivered. Do not expose port 8000 to an untrusted network.
+6. Put an authenticated reverse proxy in front of the API. Do not expose
+   port 8000 to an untrusted network.
 
-The API binds to `127.0.0.1` by default. The scheduler wakes every 30 seconds
-and can be tested with:
+The units allow writes to `/opt/dbmon` and `/var/lib/dbmon`, so the data can
+live under either path. The API binds to `127.0.0.1` by default. The
+scheduler wakes every 30 seconds and can be tested with:
 
 ```bash
-sudo -u dbmon /opt/dbmon/.venv/bin/dbmon scheduler run --once
+/opt/dbmon/.venv/bin/dbmon scheduler run --once
 ```
 
-The scheduler unit name is `dbmon-scheduler.service`. Its unit reads
-`/opt/dbmon/.env`, so keep that file readable by the `dbmon` user.
+The scheduler unit name is `dbmon-scheduler.service`.
 
 See `docs/RUNBOOK.md` for install, first backup, retention and restore drill
 steps.

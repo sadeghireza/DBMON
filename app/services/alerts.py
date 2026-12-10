@@ -1,18 +1,29 @@
-"""Send one alert per failed event, and never twice for the same run.
+"""Send one alert per event through every configured channel.
 
-Kinds: ``backup_failed``, ``restore_test_failed`` and ``remote_copy_missing``.
-A delivery row with the same kind and run id blocks a repeat.
+Channels: Telegram, email, webhook and SMS. Each channel records its own
+delivery row, so one failure never blocks the others and the same event is
+not sent twice to the same channel.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Protocol
 
 from sqlmodel import Session, select
 
-from app.models import AlertDelivery, BackupJob, BackupRun
-from app.services.telegram import load_config, send_message
+from app.models import AlertDelivery, BackupJob, BackupRun, EmailSetting, WebhookSetting
+from app.services.email_alert import load_config as load_email_config
+from app.services.email_alert import send_email
+from app.services.sms_alert import SmsProvider, provider_for
+from app.services.sms_alert import load_config as load_sms_config
+from app.services.telegram import load_config as load_telegram_config
+from app.services.telegram import send_message
+from app.services.webhook_alert import load_config as load_webhook_config
+from app.services.webhook_alert import post_webhook
 
 logger = logging.getLogger("dbmon.alerts")
 
@@ -20,35 +31,225 @@ BACKUP_FAILED = "backup_failed"
 RESTORE_TEST_FAILED = "restore_test_failed"
 REMOTE_COPY_MISSING = "remote_copy_missing"
 
+TITLES = {
+    BACKUP_FAILED: "Backup failed",
+    RESTORE_TEST_FAILED: "Restore test failed",
+    REMOTE_COPY_MISSING: "Remote copy missing",
+}
 
-def already_sent(session: Session, kind: str, run_id: int) -> bool:
-    """Return true when this event already produced a message."""
-    row = session.exec(
-        select(AlertDelivery).where(
-            AlertDelivery.kind == kind,
-            AlertDelivery.run_id == run_id,
-        )
-    ).first()
-    return row is not None
+
+@dataclass(frozen=True, slots=True)
+class AlertEvent:
+    """One event that every channel receives."""
+
+    kind: str
+    run_id: int
+    job_name: str
+    status: str
+    detail: str
+    occurred_at: datetime
+
+    @property
+    def title(self) -> str:
+        return TITLES.get(self.kind, "DBMON alert")
+
+
+def event_from_run(
+    kind: str,
+    run: BackupRun,
+    job: BackupJob | None,
+    detail: str,
+) -> AlertEvent:
+    """Build one event from a run row."""
+    moment = (run.finished_at or run.started_at or datetime.now(UTC)).astimezone(UTC)
+    return AlertEvent(
+        kind=kind,
+        run_id=run.id or 0,
+        job_name=job.name if job is not None else f"job {run.job_id}",
+        status=run.status,
+        detail=detail,
+        occurred_at=moment,
+    )
+
+
+def format_event_text(event: AlertEvent) -> str:
+    """Return the plain message body used by Telegram, email and SMS."""
+    return (
+        f"DBMON: {event.title}\n"
+        f"Run: {event.run_id}\n"
+        f"Job: {event.job_name}\n"
+        f"Detail: {event.detail}\n"
+        f"Time: {event.occurred_at.isoformat(timespec='seconds')}"
+    )
 
 
 def alert_text(kind: str, run: BackupRun, job: BackupJob | None, detail: str) -> str:
-    """Build the one message body."""
-    job_name = job.name if job is not None else f"job {run.job_id}"
-    moment = (run.finished_at or run.started_at or datetime.now(UTC)).astimezone(UTC)
-    titles = {
-        BACKUP_FAILED: "Backup failed",
-        RESTORE_TEST_FAILED: "Restore test failed",
-        REMOTE_COPY_MISSING: "Remote copy missing",
+    """Build the one plain message body."""
+    return format_event_text(event_from_run(kind, run, job, detail))
+
+
+def webhook_payload(event: AlertEvent) -> bytes:
+    """Return the compact JSON body for one webhook event."""
+    body = {
+        "event": event.kind,
+        "run_id": event.run_id,
+        "job_name": event.job_name,
+        "status": event.status,
+        "detail": event.detail,
+        "time": event.occurred_at.isoformat(timespec="seconds"),
     }
-    title = titles.get(kind, "DBMON alert")
-    return (
-        f"DBMON: {title}\n"
-        f"Run: {run.id}\n"
-        f"Job: {job_name}\n"
-        f"Detail: {detail}\n"
-        f"Time: {moment.isoformat(timespec='seconds')}"
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+class AlertChannel(Protocol):
+    name: str
+
+    def available(self, session: Session) -> bool: ...
+
+    def send(self, session: Session, event: AlertEvent) -> None: ...
+
+
+class TelegramChannel:
+    name = "telegram"
+
+    def __init__(self, sender=send_message) -> None:
+        self._sender = sender
+
+    def available(self, session: Session) -> bool:
+        return load_telegram_config(session) is not None
+
+    def send(self, session: Session, event: AlertEvent) -> None:
+        config = load_telegram_config(session)
+        if config is None:
+            raise RuntimeError("Telegram is not configured.")
+        self._sender(config.token, config.chat_id, format_event_text(event))
+
+
+class EmailChannel:
+    name = "email"
+
+    def __init__(self, sender=send_email) -> None:
+        self._sender = sender
+
+    def available(self, session: Session) -> bool:
+        row = session.get(EmailSetting, 1)
+        return bool(row and row.enabled) and load_email_config(session) is not None
+
+    def send(self, session: Session, event: AlertEvent) -> None:
+        config = load_email_config(session)
+        if config is None:
+            raise RuntimeError("Email is not configured.")
+        self._sender(config, f"DBMON: {event.title}", format_event_text(event))
+
+
+class WebhookChannel:
+    name = "webhook"
+
+    def __init__(self, sender=post_webhook) -> None:
+        self._sender = sender
+
+    def available(self, session: Session) -> bool:
+        row = session.get(WebhookSetting, 1)
+        return bool(row and row.enabled) and load_webhook_config(session) is not None
+
+    def send(self, session: Session, event: AlertEvent) -> None:
+        config = load_webhook_config(session)
+        if config is None:
+            raise RuntimeError("Webhook is not configured.")
+        self._sender(config.url, webhook_payload(event), config.secret)
+
+
+class SmsChannel:
+    name = "sms"
+
+    def __init__(self, provider: SmsProvider | None = None) -> None:
+        self._provider = provider
+
+    def available(self, session: Session) -> bool:
+        config = load_sms_config(session)
+        return config is not None and provider_for(config.provider) is not None
+
+    def send(self, session: Session, event: AlertEvent) -> None:
+        config = load_sms_config(session)
+        provider = provider_for(config.provider) if config is not None else None
+        if config is None or provider is None:
+            raise RuntimeError("SMS is not configured. No provider is installed.")
+        provider.send(config, format_event_text(event))
+
+
+def default_channels(*, telegram_sender=send_message) -> list[AlertChannel]:
+    """Return every channel in one fixed order."""
+    return [
+        TelegramChannel(telegram_sender),
+        EmailChannel(),
+        WebhookChannel(),
+        SmsChannel(),
+    ]
+
+
+def already_sent(
+    session: Session,
+    kind: str,
+    run_id: int,
+    channel: str | None = None,
+) -> bool:
+    """Return true when this event already reached one or all channels."""
+    statement = select(AlertDelivery).where(
+        AlertDelivery.kind == kind,
+        AlertDelivery.run_id == run_id,
+        AlertDelivery.status == "sent",
     )
+    if channel is not None:
+        statement = statement.where(AlertDelivery.channel == channel)
+    return session.exec(statement).first() is not None
+
+
+def deliver(
+    session: Session,
+    event: AlertEvent,
+    channels: list[AlertChannel] | None = None,
+) -> list[str]:
+    """Send one event to every available channel. Return the names sent."""
+    sent: list[str] = []
+    for channel in channels if channels is not None else default_channels():
+        if not channel.available(session):
+            continue
+        if already_sent(session, event.kind, event.run_id, channel.name):
+            continue
+        try:
+            channel.send(session, event)
+        except Exception as exc:
+            logger.warning(
+                "alert failed channel=%s kind=%s run=%s error=%s",
+                channel.name,
+                event.kind,
+                event.run_id,
+                type(exc).__name__,
+            )
+            session.add(
+                AlertDelivery(
+                    channel=channel.name,
+                    kind=event.kind,
+                    run_id=event.run_id,
+                    detail=event.detail[:300],
+                    status="failed",
+                    error=f"{type(exc).__name__}: {exc}"[:300],
+                )
+            )
+            session.commit()
+            continue
+        session.add(
+            AlertDelivery(
+                channel=channel.name,
+                kind=event.kind,
+                run_id=event.run_id,
+                detail=event.detail[:300],
+                status="sent",
+            )
+        )
+        session.commit()
+        sent.append(channel.name)
+    return sent
 
 
 def send_alert(
@@ -65,17 +266,8 @@ def send_alert(
         return False
     if already_sent(session, kind, run.id):
         return False
-    config = load_config(session)
-    if config is None:
-        return False
-    try:
-        sender(config.token, config.chat_id, alert_text(kind, run, job, detail))
-    except Exception as exc:  # a failed alert never breaks a backup
-        logger.warning("alert failed kind=%s run=%s error=%s", kind, run.id, type(exc).__name__)
-        return False
-    session.add(AlertDelivery(kind=kind, run_id=run.id, detail=detail[:300]))
-    session.commit()
-    return True
+    event = event_from_run(kind, run, job, detail)
+    return bool(deliver(session, event, default_channels(telegram_sender=sender)))
 
 
 def notify_run_failure(
@@ -88,21 +280,23 @@ def notify_run_failure(
 ) -> int:
     """Send the backup alert and, when needed, the remote copy alert."""
     sent = 0
+    channels = default_channels(telegram_sender=sender)
     if run.status in {"failed", "timed_out"}:
         detail = run.error or "the run did not finish"
-        if send_alert(
-            session, kind=BACKUP_FAILED, run=run, job=job, detail=detail, sender=sender
-        ):
-            sent += 1
-    if remote_failed and send_alert(
-        session,
-        kind=REMOTE_COPY_MISSING,
-        run=run,
-        job=job,
-        detail="the remote copy was not written or did not verify",
-        sender=sender,
-    ):
-        sent += 1
+        sent += len(deliver(session, event_from_run(BACKUP_FAILED, run, job, detail), channels))
+    if remote_failed:
+        sent += len(
+            deliver(
+                session,
+                event_from_run(
+                    REMOTE_COPY_MISSING,
+                    run,
+                    job,
+                    "the remote copy was not written or did not verify",
+                ),
+                channels,
+            )
+        )
     return sent
 
 
@@ -110,8 +304,19 @@ __all__ = [
     "BACKUP_FAILED",
     "REMOTE_COPY_MISSING",
     "RESTORE_TEST_FAILED",
+    "AlertChannel",
+    "AlertEvent",
+    "EmailChannel",
+    "SmsChannel",
+    "TelegramChannel",
+    "WebhookChannel",
     "alert_text",
     "already_sent",
+    "default_channels",
+    "deliver",
+    "event_from_run",
+    "format_event_text",
     "notify_run_failure",
     "send_alert",
+    "webhook_payload",
 ]

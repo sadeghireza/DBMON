@@ -108,6 +108,59 @@ export interface TelegramStatus {
   enabled: boolean;
 }
 
+export interface EmailStatus {
+  configured: boolean;
+  enabled: boolean;
+  host: string;
+  port: number;
+  username: string;
+  from_address: string;
+  to_address: string;
+  use_tls: boolean;
+  password_set: boolean;
+}
+
+export interface EmailInput {
+  host: string;
+  port: number;
+  username: string;
+  password?: string;
+  from_address: string;
+  to_address: string;
+  use_tls: boolean;
+  enabled: boolean;
+}
+
+export interface WebhookStatus {
+  configured: boolean;
+  enabled: boolean;
+  url: string;
+  secret_set: boolean;
+}
+
+export interface WebhookInput {
+  url: string;
+  secret?: string;
+  enabled: boolean;
+}
+
+export interface SmsStatus {
+  configured: boolean;
+  enabled: boolean;
+  provider: string;
+  account_id: string;
+  from_number: string;
+  secret_set: boolean;
+}
+
+export interface SmsInput {
+  provider: string;
+  account_id: string;
+  from_number: string;
+  password?: string;
+  enabled: boolean;
+}
+
 export interface RunHealth {
   run_id: number;
   local: string;
@@ -275,6 +328,19 @@ export const saveTelegram = (input: {
   request<TelegramStatus>("/api/settings/telegram", { method: "PUT", body: body(input) });
 export const testTelegram = () =>
   request<TestResult>("/api/settings/telegram/test", { method: "POST" });
+export const fetchEmail = () => request<EmailStatus>("/api/settings/email");
+export const saveEmail = (input: EmailInput) =>
+  request<EmailStatus>("/api/settings/email", { method: "PUT", body: body(input) });
+export const testEmail = () =>
+  request<TestResult>("/api/settings/email/test", { method: "POST" });
+export const fetchWebhook = () => request<WebhookStatus>("/api/settings/webhook");
+export const saveWebhook = (input: WebhookInput) =>
+  request<WebhookStatus>("/api/settings/webhook", { method: "PUT", body: body(input) });
+export const testWebhook = () =>
+  request<TestResult>("/api/settings/webhook/test", { method: "POST" });
+export const fetchSms = () => request<SmsStatus>("/api/settings/sms");
+export const saveSms = (input: SmsInput) =>
+  request<SmsStatus>("/api/settings/sms", { method: "PUT", body: body(input) });
 
 export const createServer = (input: ServerInput) =>
   request<Server>("/api/servers", { method: "POST", body: body(input) });

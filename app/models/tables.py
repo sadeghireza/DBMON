@@ -182,15 +182,61 @@ class TelegramSetting(SQLModel, table=True):
 
 
 class AlertDelivery(SQLModel, table=True):
-    """One alert that was sent, keyed to prevent a repeat for a run."""
+    """One attempt to send an event to one channel."""
 
     __tablename__ = "alert_deliveries"
 
     id: int | None = Field(default=None, primary_key=True)
+    channel: str = Field(default="telegram", index=True)
     kind: str = Field(index=True)
     run_id: int = Field(foreign_key="backup_runs.id", index=True)
     detail: str = Field(default="")
+    status: str = Field(default="sent", index=True)
+    error: str = Field(default="")
     sent_at: datetime = Field(default_factory=utcnow)
+
+
+class EmailSetting(SQLModel, table=True):
+    """SMTP alert settings. The password lives in secrets."""
+
+    __tablename__ = "email_settings"
+
+    id: int = Field(default=1, primary_key=True)
+    host: str = Field(default="")
+    port: int = Field(default=587)
+    username: str = Field(default="")
+    from_address: str = Field(default="")
+    to_address: str = Field(default="")
+    use_tls: bool = Field(default=True)
+    enabled: bool = Field(default=True)
+    credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class WebhookSetting(SQLModel, table=True):
+    """Webhook alert settings. The shared secret lives in secrets."""
+
+    __tablename__ = "webhook_settings"
+
+    id: int = Field(default=1, primary_key=True)
+    url: str = Field(default="")
+    enabled: bool = Field(default=True)
+    credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class SmsSetting(SQLModel, table=True):
+    """SMS alert settings. No provider account is configured by default."""
+
+    __tablename__ = "sms_settings"
+
+    id: int = Field(default=1, primary_key=True)
+    provider: str = Field(default="")
+    account_id: str = Field(default="")
+    from_number: str = Field(default="")
+    enabled: bool = Field(default=True)
+    credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
+    updated_at: datetime = Field(default_factory=utcnow)
 
 
 class LoginAttempt(SQLModel, table=True):

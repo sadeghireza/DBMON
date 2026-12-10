@@ -5,8 +5,6 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=dbmon
-Group=dbmon
 WorkingDirectory=/opt/dbmon
 EnvironmentFile=/etc/dbmon/dbmon.env
 ExecStart=/opt/dbmon/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -15,8 +13,7 @@ RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/var/lib/dbmon
+ReadWritePaths=/opt/dbmon /var/lib/dbmon
 
 [Install]
 WantedBy=multi-user.target
