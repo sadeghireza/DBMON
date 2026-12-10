@@ -109,6 +109,14 @@ def build_parser() -> argparse.ArgumentParser:
     integrity.add_argument("destination", help="Storage destination string")
     integrity.add_argument("--database-url")
 
+    scheduler = sub.add_parser("scheduler", help="Run the backup scheduler")
+    scheduler_sub = scheduler.add_subparsers(dest="scheduler_command", required=True)
+    scheduler_run = scheduler_sub.add_parser("run", help="Start the long-running scheduler")
+    scheduler_run.add_argument("--once", action="store_true", help="Run one tick and exit")
+    scheduler_run.add_argument("--interval", type=int, help="Seconds between ticks")
+    scheduler_run.add_argument("--owner", help="Lock owner label")
+    scheduler_run.add_argument("--database-url")
+
     return parser
 
 
@@ -423,6 +431,22 @@ def restore_test_run(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if result.passed else 1
 
 
+def scheduler_run_command(args: argparse.Namespace) -> int:
+    """Start the scheduler in this process."""
+    from app.services.scheduler import main as scheduler_main
+
+    argv: list[str] = []
+    if args.once:
+        argv.append("--once")
+    if args.interval:
+        argv.extend(["--interval", str(args.interval)])
+    if args.owner:
+        argv.extend(["--owner", args.owner])
+    if args.database_url:
+        argv.extend(["--database-url", args.database_url])
+    return scheduler_main(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -444,6 +468,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return verify_run(args, settings)
         if args.command == "integrity":
             return integrity_check(args, settings)
+        if args.command == "scheduler" and args.scheduler_command == "run":
+            return scheduler_run_command(args)
     except (DbmonError, AuthError, SecretKeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

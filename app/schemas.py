@@ -32,6 +32,7 @@ class ServerRead(SQLModel):
 class RunRead(SQLModel):
     id: int
     job_id: int
+    job_name: str = ""
     status: str
     started_at: datetime
     finished_at: datetime | None = None
@@ -137,11 +138,70 @@ class JobRead(SQLModel):
     id: int
     name: str
     server_id: int
+    server_name: str = ""
+    server_database: str = ""
+    schedule_cron: str = ""
+    timezone: str = "Asia/Tehran"
+    storage_target: str = ""
     remote_destination_id: int | None = None
+    retention_days: int = 30
+    retention_copies: int = 7
+    keep_daily: int = 7
+    keep_weekly: int = 4
+    keep_monthly: int = 12
+    enabled: bool = True
+    created_at: datetime | None = None
+
+
+class JobWrite(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    server_id: int = Field(ge=1)
+    schedule_cron: str = Field(min_length=1, max_length=100)
+    timezone: str = Field(default="Asia/Tehran", max_length=100)
+    storage_target: str = Field(min_length=1, max_length=1000)
+    remote_destination_id: int | None = None
+    retention_days: int = Field(default=30, ge=0, le=3650)
+    retention_copies: int = Field(default=7, ge=1, le=1000)
+    keep_daily: int = Field(default=7, ge=0, le=1000)
+    keep_weekly: int = Field(default=4, ge=0, le=1000)
+    keep_monthly: int = Field(default=12, ge=0, le=1000)
+    enabled: bool = True
+
+
+class JobCreate(JobWrite):
+    pass
+
+
+class JobUpdate(JobWrite):
+    pass
 
 
 class JobRemoteUpdate(BaseModel):
     remote_destination_id: int | None = None
+
+
+class SchedulePreview(BaseModel):
+    next_runs: list[datetime] = Field(default_factory=list)
+    timezone: str = "UTC"
+
+
+class ManifestSummary(BaseModel):
+    artifact_name: str
+    engine: str
+    engine_version: str
+    tool_version: str
+    size_bytes: int
+    sha256: str
+    destination: str
+    started_at: datetime
+    finished_at: datetime
+    fingerprint_tables: int | None = None
+    restore_test_status: str | None = None
+
+
+class RunDetailRead(RunRead):
+    manifest: ManifestSummary | None = None
+    manifest_error: str | None = None
 
 
 class RestoreTestRead(BaseModel):

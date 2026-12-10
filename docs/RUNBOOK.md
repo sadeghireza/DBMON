@@ -114,36 +114,35 @@ The password is encrypted before it is stored.
 
 ## 3. Create the first job
 
-Piece 2 has no job-create command. Run this one-time snippet as the service
-account. Change the name, server, schedule, timezone and storage target.
+Use the panel. You need one registered server and one storage directory.
+
+1. Open **Jobs** and press **Create job**.
+2. Name: `nightly-pg-prod`.
+3. Server: pick the server from the list. The database field shows the
+database on that server.
+4. Schedule: `0 2 * * *` for 02:00 each day. The form shows the next three
+run times in the job timezone. A bad cron is refused and nothing is saved.
+5. Timezone: `Asia/Tehran` (or your site timezone).
+6. Retention days: `30`. Retention copies: `7`.
+7. Destination: `/var/lib/dbmon/backups` (a local directory on the host).
+8. Second destination: optional. Pick a saved destination, or leave it empty.
+9. Keep **Enabled** on and press **Create job**.
+
+Cron expressions have five fields (minute, hour, day of month, month, day of
+week) and run in the job timezone. Lists, ranges and steps are supported.
+
+To change a schedule, open **Jobs**, press **Edit** on the job, change the
+cron or timezone, check the next three run times, then press **Save changes**.
+The scheduler reads the new schedule on its next tick, within 30 seconds.
+Changing the schedule does not start a missed run.
+
+You can also create a job with the API. Send the CSRF token from login:
 
 ```bash
-cd /opt/dbmon
-sudo -u dbmon env $(grep -v '^#' /etc/dbmon/dbmon.env | xargs) .venv/bin/python - <<'PY'
-from sqlmodel import Session
-from app.config import get_settings
-from app.db import create_db_engine
-from app.models import BackupJob, Server
-
-engine = create_db_engine(get_settings().database_url)
-with Session(engine) as session:
-    server = session.query(Server).filter_by(name="pg-prod").one()
-    session.add(BackupJob(
-        name="nightly-pg-prod",
-        server_id=server.id,
-        schedule_cron="0 2 * * *",
-        timezone="Asia/Tehran",
-        storage_target="/var/lib/dbmon/backups",
-        keep_daily=7,
-        keep_weekly=4,
-        keep_monthly=12,
-    ))
-    session.commit()
-PY
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/jobs \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: <token>" \
+  -d '{"name":"nightly-pg-prod","server_id":1,"schedule_cron":"0 2 * * *","timezone":"Asia/Tehran","storage_target":"/var/lib/dbmon/backups","retention_days":30,"retention_copies":7,"enabled":true}'
 ```
-
-Cron expressions have five fields and run in the job timezone. The default
-timezone for a new model row is `Asia/Tehran`.
 
 ## 4. First backup
 
@@ -167,7 +166,7 @@ sudo -u dbmon sqlite3 /var/lib/dbmon/dbmon.db \
 Run the scheduler once and check the output:
 
 ```bash
-sudo -u dbmon /opt/dbmon/.venv/bin/dbmon-scheduler --once
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon scheduler run --once
 ```
 
 Then watch the service:
@@ -176,8 +175,17 @@ Then watch the service:
 sudo journalctl -u dbmon-scheduler -f
 ```
 
-The daemon wakes every 30 seconds by default
-(`DBMON_SCHEDULER_INTERVAL_SECONDS`).
+The service runs `dbmon scheduler run`. It wakes every 30 seconds by default
+(`DBMON_SCHEDULER_INTERVAL_SECONDS`) and writes one log line per tick:
+`runs`, `missed`, `locked` and `errors` counts. The unit reads
+`/opt/dbmon/.env`. Put the same values there as in the API environment file,
+or point `EnvironmentFile` at one shared file.
+
+The scheduler keeps its last handled occurrence in the `job_schedules`
+table. After a restart it does not run the same occurrence again. A missed
+occurrence younger than 6 hours (`DBMON_MISSED_RUN_MAX_HOURS`) runs once;
+an older one is logged as `missed_run` and skipped. The job lock has one row
+per job, so two schedulers cannot run the same job at the same time.
 
 ## 5. Retention
 
@@ -330,6 +338,26 @@ was saved.
 
 ## 7. Common failures
 
+### Why did a run not start
+
+Check these in order:
+
+1. **The job is enabled.** Open **Jobs**. A disabled job shows a `disabled`
+pill and the scheduler skips it. Press **Edit**, turn **Enabled** on and save.
+2. **The service is running.** `systemctl status dbmon-scheduler`. If it is
+not running, start it: `sudo systemctl start dbmon-scheduler`.
+3. **The clock and timezone are right.** The panel preview shows the next
+three run times. A cron time is in the job timezone, not the server timezone.
+4. **The tick sees the job.** `sudo journalctl -u dbmon-scheduler -n 50`
+shows one line per tick. `runs=0` with `locked=1` means the previous run is
+still going.
+5. **A run was missed.** A miss older than 6 hours is recorded as
+`missed_run` and is not run. Use **Run now** on the Jobs screen for one fresh
+backup.
+6. **The run failed at once.** Open **Runs**, press **Open** on the run and
+read the error and the manifest summary. The run log path is on the run row.
+
+
 | Symptom | Cause | Action |
 | --- | --- | --- |
 | `tool_not_found` | The version path is missing | Set `DBMON_PG_DUMP_PATH_<version>` to the exact binary. Do not use a `latest` link. |
@@ -338,7 +366,8 @@ was saved.
 | `checksum_mismatch` | The artifact changed after storage | Do not restore it. Keep the file for analysis and run a new backup. |
 | Run stays `running` | The process stopped during a dump | The lock expires after the command timeout plus 10 minutes. The next tick can run. |
 | Scheduler logs `locked` | A backup of the same job is still running | Wait. Do not start a second scheduler. |
-| Job never runs | Cron or timezone is wrong | Run `dbmon-scheduler --once` and check the job `timezone` and `schedule_cron`. |
+| Job never runs | Cron or timezone is wrong, or the job is disabled | Run `dbmon scheduler run --once`, then use **Why did a run not start** below. |
+| Job is `locked` in the log | A backup of the same job is still running | Wait for the run to finish. Do not start a second scheduler. |
 | `missed_run` audit | The scheduler was down for more than 6 hours | Run the job by hand if a fresh backup is needed. |
 | `DBMON_SECRET_KEY is not set` | The environment file is not loaded | Check the systemd unit and the file permissions. |
 | Retention skips a file | Manifest is missing or outside the root | Inspect the path. Do not delete the file by hand without a backup. |

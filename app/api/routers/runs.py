@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
@@ -10,7 +12,13 @@ from app.api.deps import get_app_settings, get_session
 from app.config import Settings
 from app.core.errors import DbmonError
 from app.models import BackupJob, BackupRun
-from app.schemas import RestoreTestRead, RunHealthRead, RunRead
+from app.schemas import (
+    ManifestSummary,
+    RestoreTestRead,
+    RunDetailRead,
+    RunHealthRead,
+    RunRead,
+)
 from app.services.destinations import job_remote_storage
 from app.services.restore_test import run_restore_test
 from app.services.run_health import run_health
@@ -25,14 +33,80 @@ def list_runs(
     status: str | None = None,
     limit: int = Query(default=50, ge=1, le=500),
     session: Session = Depends(get_session),
-) -> list[BackupRun]:
-    """List recent runs, newest first."""
+) -> list[RunRead]:
+    """List recent runs, newest first, with the job name."""
     statement = select(BackupRun).order_by(BackupRun.started_at.desc()).limit(limit)
     if job_id is not None:
         statement = statement.where(BackupRun.job_id == job_id)
     if status is not None:
         statement = statement.where(BackupRun.status == status)
-    return list(session.exec(statement).all())
+    names = {row.id: row.name for row in session.exec(select(BackupJob)).all()}
+    return [to_read(run, names.get(run.job_id, "")) for run in session.exec(statement).all()]
+
+
+@router.get("/{run_id}", response_model=RunDetailRead)
+def get_run(
+    run_id: int,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+) -> RunDetailRead:
+    """Return one run and the summary of its stored manifest."""
+    run = session.get(BackupRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    job = session.get(BackupJob, run.job_id)
+    detail = RunDetailRead(**to_read(run, job.name if job else "").model_dump())
+    if job is None:
+        detail.manifest_error = "The job for this run was not found."
+        return detail
+    try:
+        storage = build_storage(job.storage_target, settings)
+        if not run.artifact_path:
+            raise DbmonError("The run has no artifact path.")
+        manifest = storage.read_manifest(Path(run.artifact_path).name)
+    except (DbmonError, OSError) as exc:
+        detail.manifest_error = str(exc)
+        return detail
+    detail.manifest = ManifestSummary(
+        artifact_name=manifest.artifact_name,
+        engine=manifest.engine,
+        engine_version=manifest.engine_version,
+        tool_version=manifest.tool_version,
+        size_bytes=manifest.size_bytes,
+        sha256=manifest.sha256,
+        destination=manifest.destination,
+        started_at=manifest.started_at,
+        finished_at=manifest.finished_at,
+        fingerprint_tables=(
+            len(manifest.fingerprint.tables) if manifest.fingerprint else None
+        ),
+        restore_test_status=(
+            str(manifest.restore_test.get("status"))
+            if manifest.restore_test and manifest.restore_test.get("status") is not None
+            else None
+        ),
+    )
+    return detail
+
+
+def to_read(run: BackupRun, job_name: str) -> RunRead:
+    """Convert a run row for the list and detail screens."""
+    return RunRead(
+        id=run.id or 0,
+        job_id=run.job_id,
+        job_name=job_name,
+        status=run.status,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        size_bytes=run.size_bytes,
+        sha256=run.sha256,
+        artifact_path=run.artifact_path,
+        remote_status=run.remote_status,
+        restore_test_status=run.restore_test_status,
+        restore_tested_at=run.restore_tested_at,
+        log_path=run.log_path,
+        error=run.error,
+    )
 
 
 @router.get("/{run_id}/checks", response_model=RunHealthRead)

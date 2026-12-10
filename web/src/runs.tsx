@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import {
+  fetchRun,
   fetchRunHealth,
   fetchRuns,
   restoreTestRun,
   type RestoreTestResult,
   type Run,
+  type RunDetail,
   type RunHealth,
 } from "./api";
 
@@ -16,6 +18,17 @@ function stateClass(state: string): string {
     return "chip warn";
   }
   return "chip bad";
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function formatBytes(value: number | null): string {
+  if (!value) {
+    return "—";
+  }
+  return `${Math.round(value / 1024)} KiB`;
 }
 
 function Copies({
@@ -70,6 +83,79 @@ function RestoreCell({
   );
 }
 
+function DetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <p className="row-meta">
+      <strong>{label}:</strong> <span className="mono">{value}</span>
+    </p>
+  );
+}
+
+function RunDetailPanel({ run, error }: { run: RunDetail | null; error: string | null }) {
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h3>Run detail</h3>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {!run && !error && <p className="empty">Choose a run to see its manifest.</p>}
+      {run && (
+        <div className="stack">
+          <div>
+            <p className="row-title">
+              <strong>Run {run.id}</strong>
+              <span className={`status ${run.status}`}>{run.status}</span>
+            </p>
+            <DetailRow label="Job" value={run.job_name || String(run.job_id)} />
+            <DetailRow label="Started" value={new Date(run.started_at).toLocaleString()} />
+            <DetailRow
+              label="Finished"
+              value={run.finished_at ? new Date(run.finished_at).toLocaleString() : "—"}
+            />
+            <DetailRow label="Size" value={formatBytes(run.size_bytes)} />
+            <DetailRow label="Remote copy" value={run.remote_status} />
+            <DetailRow label="Restore test" value={run.restore_test_status ?? "not tested"} />
+            <DetailRow label="Artifact" value={run.artifact_path ?? "—"} />
+            <DetailRow label="SHA-256" value={run.sha256 ?? "—"} />
+            {run.error && <p className="error">{run.error}</p>}
+          </div>
+          <div>
+            <h3>Manifest</h3>
+            {run.manifest_error && <p className="field-error">{run.manifest_error}</p>}
+            {run.manifest ? (
+              <>
+                <DetailRow label="File" value={run.manifest.artifact_name} />
+                <DetailRow
+                  label="Engine"
+                  value={`${run.manifest.engine} ${run.manifest.engine_version}`}
+                />
+                <DetailRow label="Tool" value={run.manifest.tool_version} />
+                <DetailRow label="Bytes" value={String(run.manifest.size_bytes)} />
+                <DetailRow label="SHA-256" value={run.manifest.sha256} />
+                <DetailRow label="Destination" value={run.manifest.destination} />
+                <DetailRow
+                  label="Fingerprint tables"
+                  value={
+                    run.manifest.fingerprint_tables === null
+                      ? "not recorded"
+                      : String(run.manifest.fingerprint_tables)
+                  }
+                />
+                <DetailRow
+                  label="Restore test in manifest"
+                  value={run.manifest.restore_test_status ?? "not recorded"}
+                />
+              </>
+            ) : (
+              !run.manifest_error && <p className="empty">No manifest summary.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function RunsPanel() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [health, setHealth] = useState<Record<number, RunHealth>>({});
@@ -78,12 +164,24 @@ export function RunsPanel() {
   const [restoringId, setRestoringId] = useState<number | null>(null);
   const [restores, setRestores] = useState<Record<number, RestoreTestResult>>({});
   const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<RunDetail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchRuns()
       .then(setRuns)
-      .catch((reason: unknown) => setError(String(reason)));
+      .catch((reason: unknown) => setError(messageOf(reason)));
   }, []);
+
+  const open = async (run: Run) => {
+    setDetailError(null);
+    try {
+      setDetail(await fetchRun(run.id));
+    } catch (failure) {
+      setDetail(null);
+      setDetailError(messageOf(failure));
+    }
+  };
 
   const check = async (run: Run) => {
     setBusyId(run.id);
@@ -96,10 +194,7 @@ export function RunsPanel() {
       const result = await fetchRunHealth(run.id);
       setHealth((current) => ({ ...current, [run.id]: result }));
     } catch (failure) {
-      setErrors((current) => ({
-        ...current,
-        [run.id]: failure instanceof Error ? failure.message : String(failure),
-      }));
+      setErrors((current) => ({ ...current, [run.id]: messageOf(failure) }));
     } finally {
       setBusyId(null);
     }
@@ -121,7 +216,7 @@ export function RunsPanel() {
         ...current,
         [run.id]: {
           status: "failed",
-          detail: failure instanceof Error ? failure.message : String(failure),
+          detail: messageOf(failure),
           tables_checked: 0,
           problems: [],
         },
@@ -132,71 +227,80 @@ export function RunsPanel() {
   };
 
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <h3>Recent runs</h3>
-      </div>
-      <p className="panel-hint">
-        Check copies reads the stored files. Restore test loads one run into a temporary database on its server, compares it with the backup fingerprint and drops it again.
-      </p>
-      {error && <p className="error">{error}</p>}
-      {runs.length === 0 ? (
-        <p className="empty">No backup runs yet.</p>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Run</th>
-                <th>Status</th>
-                <th>Started</th>
-                <th>Size</th>
-                <th>Copies</th>
-                <th>Restore test</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((run) => (
-                <tr key={run.id}>
-                  <td className="mono">{run.id}</td>
-                  <td>
-                    <span className={`status ${run.status}`}>{run.status}</span>
-                  </td>
-                  <td>{new Date(run.started_at).toLocaleString()}</td>
-                  <td>{run.size_bytes ? `${Math.round(run.size_bytes / 1024)} KiB` : "—"}</td>
-                  <td>
-                    <Copies
-                      health={health[run.id] ?? null}
-                      error={errors[run.id] ?? null}
-                      busy={busyId === run.id}
-                    />
-                  </td>
-                  <td>
-                    <RestoreCell
-                      stored={run.restore_test_status}
-                      result={restores[run.id] ?? null}
-                      busy={restoringId === run.id}
-                    />
-                  </td>
-                  <td>
-                    <button className="ghost" onClick={() => void check(run)}>
-                      Check copies
-                    </button>
-                    <button
-                      className="ghost"
-                      onClick={() => void restore(run)}
-                      disabled={restoringId === run.id}
-                    >
-                      {restoringId === run.id ? "Restoring…" : "Restore test"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <div className={detail || detailError ? "layout" : "layout single"}>
+      <section className="panel">
+        <div className="panel-head">
+          <h3>Recent runs</h3>
         </div>
-      )}
-    </section>
+        <p className="panel-hint">
+          Check copies reads the stored files. Restore test loads one run into a temporary
+          database on its server, compares it with the backup fingerprint and drops it again.
+        </p>
+        {error && <p className="error">{error}</p>}
+        {runs.length === 0 ? (
+          <p className="empty">No backup runs yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Run</th>
+                  <th>Job</th>
+                  <th>Status</th>
+                  <th>Started</th>
+                  <th>Size</th>
+                  <th>Remote</th>
+                  <th>Restore test</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {runs.map((run) => (
+                  <tr key={run.id}>
+                    <td className="mono">{run.id}</td>
+                    <td>{run.job_name || run.job_id}</td>
+                    <td>
+                      <span className={`status ${run.status}`}>{run.status}</span>
+                    </td>
+                    <td>{new Date(run.started_at).toLocaleString()}</td>
+                    <td>{formatBytes(run.size_bytes)}</td>
+                    <td>
+                      <Copies
+                        health={health[run.id] ?? null}
+                        error={errors[run.id] ?? null}
+                        busy={busyId === run.id}
+                      />
+                    </td>
+                    <td>
+                      <RestoreCell
+                        stored={run.restore_test_status}
+                        result={restores[run.id] ?? null}
+                        busy={restoringId === run.id}
+                      />
+                    </td>
+                    <td>
+                      <button className="ghost" onClick={() => void open(run)}>
+                        Open
+                      </button>
+                      <button className="ghost" onClick={() => void check(run)}>
+                        Check copies
+                      </button>
+                      <button
+                        className="ghost"
+                        onClick={() => void restore(run)}
+                        disabled={restoringId === run.id}
+                      >
+                        {restoringId === run.id ? "Restoring…" : "Restore test"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      {(detail || detailError) && <RunDetailPanel run={detail} error={detailError} />}
+    </div>
   );
 }

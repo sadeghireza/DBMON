@@ -12,6 +12,7 @@ from app.core.schedule import (
     is_due,
     latest_occurrence,
     next_run_after,
+    next_runs,
 )
 from app.services.scheduler import select_due_jobs
 
@@ -69,6 +70,16 @@ def test_is_due_without_previous_run_uses_the_current_minute() -> None:
     moment = datetime(2026, 1, 1, 2, 0, tzinfo=UTC)
     assert is_due("0 2 * * *", None, moment) is True
     assert is_due("5 2 * * *", None, moment) is False
+
+
+def test_next_runs_returns_three_sorted_times() -> None:
+    moment = datetime(2026, 1, 1, 23, 30, tzinfo=UTC)
+    runs = next_runs("0 2 * * *", moment, count=3)
+    assert runs == [
+        datetime(2026, 1, 2, 2, 0, tzinfo=UTC),
+        datetime(2026, 1, 3, 2, 0, tzinfo=UTC),
+        datetime(2026, 1, 4, 2, 0, tzinfo=UTC),
+    ]
 
 
 def test_scheduler_selection_skips_disabled_and_not_due_jobs() -> None:

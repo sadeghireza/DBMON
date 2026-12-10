@@ -21,10 +21,11 @@ The API binds to `127.0.0.1` by default. The scheduler wakes every 30 seconds
 and can be tested with:
 
 ```bash
-sudo -u dbmon /opt/dbmon/.venv/bin/dbmon-scheduler --once
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon scheduler run --once
 ```
 
-The scheduler unit name is `dbmon-scheduler.service`.
+The scheduler unit name is `dbmon-scheduler.service`. Its unit reads
+`/opt/dbmon/.env`, so keep that file readable by the `dbmon` user.
 
 See `docs/RUNBOOK.md` for install, first backup, retention and restore drill
 steps.

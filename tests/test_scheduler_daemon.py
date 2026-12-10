@@ -228,6 +228,20 @@ def test_daemon_runs_a_due_job_and_releases_the_lock(
     assert capture.events and capture.events[0].severity == "info"
 
 
+def test_a_second_tick_does_not_repeat_the_same_occurrence(
+    engine: Engine, tmp_path: Path
+) -> None:
+    storage = LocalStorageAdapter(tmp_path / "backups", min_size_bytes=100)
+    now = utc(2026, 1, 1, 22, 30, 10)
+    add_job(engine, created_at=utc(2025, 12, 31), storage_root=storage.root)
+    daemon, _, _ = make_daemon(engine, tmp_path, storage, now=now)
+
+    assert daemon.tick(now).runs == ["nightly"]
+    assert daemon.tick(now).runs == []
+    with Session(engine) as session:
+        assert len(session.exec(select(BackupRun)).all()) == 1
+
+
 def test_a_held_lock_prevents_a_second_run(engine: Engine, tmp_path: Path) -> None:
     from app.services.locks import JobLockManager
 

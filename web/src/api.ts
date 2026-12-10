@@ -57,12 +57,32 @@ export interface Job {
   id: number;
   name: string;
   server_id: number;
+  server_name: string;
+  server_database: string;
+  schedule_cron: string;
+  timezone: string;
+  storage_target: string;
   remote_destination_id: number | null;
+  retention_days: number;
+  retention_copies: number;
+  keep_daily: number;
+  keep_weekly: number;
+  keep_monthly: number;
+  enabled: boolean;
+  created_at: string | null;
+}
+
+export type JobInput = Omit<Job, "id" | "server_name" | "server_database" | "created_at">;
+
+export interface SchedulePreview {
+  next_runs: string[];
+  timezone: string;
 }
 
 export interface Run {
   id: number;
   job_id: number;
+  job_name: string;
   status: string;
   started_at: string;
   finished_at: string | null;
@@ -94,6 +114,25 @@ export interface RunHealth {
   remote: string;
   manifest: string;
   detail: string;
+}
+
+export interface ManifestSummary {
+  artifact_name: string;
+  engine: string;
+  engine_version: string;
+  tool_version: string;
+  size_bytes: number;
+  sha256: string;
+  destination: string;
+  started_at: string;
+  finished_at: string;
+  fingerprint_tables: number | null;
+  restore_test_status: string | null;
+}
+
+export interface RunDetail extends Run {
+  manifest: ManifestSummary | null;
+  manifest_error: string | null;
 }
 
 export interface TestResult {
@@ -212,6 +251,19 @@ export const fetchServers = () => request<Server[]>("/api/servers");
 export const fetchDestinations = () => request<Destination[]>("/api/destinations");
 export const fetchJobs = () => request<Job[]>("/api/jobs");
 export const fetchRunHealth = (id: number) => request<RunHealth>(`/api/runs/${id}/checks`);
+export const fetchRun = (id: number) => request<RunDetail>(`/api/runs/${id}`);
+export const fetchSchedulePreview = (cron: string, timezone: string) =>
+  request<SchedulePreview>(
+    `/api/jobs/preview?cron=${encodeURIComponent(cron)}&timezone=${encodeURIComponent(timezone)}`,
+  );
+export const createJob = (input: JobInput) =>
+  request<Job>("/api/jobs", { method: "POST", body: body(input) });
+export const updateJob = (id: number, input: JobInput) =>
+  request<Job>(`/api/jobs/${id}`, { method: "PUT", body: body(input) });
+export const deleteJob = (id: number) =>
+  request<void>(`/api/jobs/${id}`, { method: "DELETE" });
+export const runJobNow = (id: number) =>
+  request<Run>(`/api/jobs/${id}/run`, { method: "POST" });
 export const restoreTestRun = (id: number) =>
   request<RestoreTestResult>(`/api/runs/${id}/restore-test`, { method: "POST" });
 export const fetchTelegram = () => request<TelegramStatus>("/api/settings/telegram");

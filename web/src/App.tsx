@@ -9,10 +9,11 @@ import {
   type Session,
 } from "./api";
 import { LoginScreen } from "./auth";
+import { JobsTab } from "./jobs";
 import { RunsPanel } from "./runs";
 import { AlertsTab, DestinationsTab, ServersTab } from "./settings";
 
-type View = "settings" | "runs";
+type View = "settings" | "jobs" | "runs";
 type SettingsTab = "servers" | "destinations" | "alerts";
 
 export default function App() {
@@ -101,12 +102,17 @@ export default function App() {
         >
           Settings
         </button>
+        <button className={view === "jobs" ? "view active" : "view"} onClick={() => setView("jobs")}>
+          Jobs
+        </button>
         <button className={view === "runs" ? "view active" : "view"} onClick={() => setView("runs")}>
           Runs
         </button>
       </nav>
 
-      {view === "settings" ? (
+      {view === "jobs" ? (
+        <JobsTab />
+      ) : view === "settings" ? (
         <>
           <div className="tabs" role="tablist" aria-label="Settings">
             <button

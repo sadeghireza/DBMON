@@ -157,6 +157,17 @@ def latest_occurrence(expression: str, moment: datetime) -> datetime:
     return CronExpression.parse(expression).latest_at_or_before(moment)
 
 
+def next_runs(expression: str, moment: datetime, count: int = 3) -> list[datetime]:
+    """Return the next ``count`` fire times after ``moment``."""
+    cron = CronExpression.parse(expression)
+    runs: list[datetime] = []
+    cursor = moment
+    for _ in range(count):
+        cursor = cron.next_after(cursor)
+        runs.append(cursor)
+    return runs
+
+
 def is_due(expression: str, last_run_at: datetime | None, now: datetime) -> bool:
     """Return true when a job should run now.
 
