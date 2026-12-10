@@ -400,6 +400,21 @@ h3 {
   gap: 0.15rem;
 }
 
+.token-box {
+  border-top: 1px solid var(--line-soft);
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+}
+
+.token-box textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  margin-bottom: 0.5rem;
+}
+
 input,
 select {
   font: inherit;

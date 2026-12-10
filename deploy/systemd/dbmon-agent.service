@@ -1,0 +1,19 @@
+[Unit]
+Description=DBMON backup agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/dbmon-agent
+EnvironmentFile=/opt/dbmon-agent/agent.env
+ExecStart=/opt/dbmon-agent/.venv/bin/dbmon agent run
+Restart=always
+RestartSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/dbmon-agent /var/lib/dbmon
+
+[Install]
+WantedBy=multi-user.target

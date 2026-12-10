@@ -2,6 +2,7 @@
 
 from app.models.tables import (
     AdminUser,
+    Agent,
     AlertDelivery,
     AuditEvent,
     AuthSession,
@@ -23,6 +24,7 @@ from app.models.tables import (
 
 __all__ = [
     "AdminUser",
+    "Agent",
     "AlertDelivery",
     "AuditEvent",
     "AuthSession",

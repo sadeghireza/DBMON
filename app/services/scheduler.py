@@ -193,7 +193,9 @@ class SchedulerDaemon:
         report = TickReport()
         with self._session_factory() as session:
             jobs = session.exec(
-                select(BackupJob).where(BackupJob.enabled == True).order_by(BackupJob.id)  # noqa: E712
+                select(BackupJob)
+                .where(BackupJob.enabled == True, BackupJob.agent_id.is_(None))  # noqa: E712
+                .order_by(BackupJob.id)
             ).all()
             for job in jobs:
                 try:

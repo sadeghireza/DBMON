@@ -47,6 +47,23 @@ class Server(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class Agent(SQLModel, table=True):
+    """A remote backup agent. Only token hashes are stored."""
+
+    __tablename__ = "agents"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    pairing_hash: str = Field(default="", index=True)
+    pairing_expires_at: datetime | None = None
+    pairing_used_at: datetime | None = None
+    credential_hash: str | None = Field(default=None, index=True, unique=True)
+    revoked: bool = Field(default=False)
+    last_seen_at: datetime | None = None
+    version: str = Field(default="")
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class BackupJob(SQLModel, table=True):
     """A scheduled backup with its retention rule and storage target."""
 
@@ -55,6 +72,7 @@ class BackupJob(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(index=True, unique=True)
     server_id: int = Field(foreign_key="servers.id", index=True)
+    agent_id: int | None = Field(default=None, foreign_key="agents.id", index=True)
     schedule_cron: str
     storage_target: str
     remote_target: str | None = Field(default=None)

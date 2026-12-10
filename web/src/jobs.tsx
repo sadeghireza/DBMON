@@ -3,12 +3,14 @@ import {
   ApiError,
   createJob,
   deleteJob,
+  fetchAgents,
   fetchDestinations,
   fetchJobs,
   fetchSchedulePreview,
   fetchServers,
   runJobNow,
   updateJob,
+  type Agent,
   type Destination,
   type Job,
   type JobInput,
@@ -53,6 +55,7 @@ function Field({
 interface JobFormState {
   name: string;
   server_id: string;
+  agent_id: string;
   schedule_cron: string;
   timezone: string;
   storage_target: string;
@@ -66,6 +69,7 @@ function emptyJob(servers: Server[], destinations: Destination[]): JobFormState 
   return {
     name: "",
     server_id: servers[0] ? String(servers[0].id) : "",
+    agent_id: "",
     schedule_cron: "0 2 * * *",
     timezone: "Asia/Tehran",
     storage_target: destinations.find((row) => row.kind === "local")?.path ?? "",
@@ -80,6 +84,7 @@ function jobFormState(row: Job): JobFormState {
   return {
     name: row.name,
     server_id: String(row.server_id),
+    agent_id: row.agent_id ? String(row.agent_id) : "",
     schedule_cron: row.schedule_cron,
     timezone: row.timezone,
     storage_target: row.storage_target,
@@ -94,6 +99,7 @@ function toJobInput(form: JobFormState, original: Job | null): JobInput {
   return {
     name: form.name.trim(),
     server_id: Number(form.server_id),
+    agent_id: form.agent_id ? Number(form.agent_id) : null,
     schedule_cron: form.schedule_cron.trim(),
     timezone: form.timezone.trim(),
     storage_target: form.storage_target.trim(),
@@ -125,12 +131,14 @@ function JobEditor({
   editor,
   servers,
   destinations,
+  agents,
   onClose,
   onSaved,
 }: {
   editor: Editor<Job>;
   servers: Server[];
   destinations: Destination[];
+  agents: Agent[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -219,6 +227,23 @@ function JobEditor({
                 {server.name}
               </option>
             ))}
+          </select>
+        </Field>
+        <Field
+          label="Run by"
+          hint="The server scheduler, or one paired agent."
+          error={errors.agent_id}
+          wide
+        >
+          <select value={form.agent_id} onChange={(event) => set("agent_id", event.target.value)}>
+            <option value="">DBMON server scheduler</option>
+            {agents
+              .filter((agent) => !agent.revoked)
+              .map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                </option>
+              ))}
           </select>
         </Field>
         <Field label="Database" hint="From the selected server." wide>
@@ -314,17 +339,19 @@ export function JobsTab() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
   const [destinations, setDestinations] = useState<Destination[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
   const [editor, setEditor] = useState<Editor<Job>>({ mode: "closed" });
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<number | null>(null);
 
   const load = () => {
-    Promise.all([fetchJobs(), fetchServers(), fetchDestinations()])
-      .then(([jobData, serverData, destinationData]) => {
+    Promise.all([fetchJobs(), fetchServers(), fetchDestinations(), fetchAgents()])
+      .then(([jobData, serverData, destinationData, agentData]) => {
         setJobs(jobData);
         setServers(serverData);
         setDestinations(destinationData);
+        setAgents(agentData);
       })
       .catch((reason: unknown) => setError(messageOf(reason)));
   };
@@ -398,7 +425,8 @@ export function JobsTab() {
                   </div>
                   <p className="row-meta">
                     {row.server_name || `server ${row.server_id}`} · {row.server_database} ·{" "}
-                    <span className="mono">{row.schedule_cron}</span> ({row.timezone})
+                    <span className="mono">{row.schedule_cron}</span> ({row.timezone}) ·{" "}
+                    {row.agent_name ? `run by agent ${row.agent_name}` : "run by server"}
                   </p>
                   <p className="row-meta mono">{row.storage_target}</p>
                 </div>
@@ -406,7 +434,8 @@ export function JobsTab() {
                   <button
                     className="ghost"
                     onClick={() => void run(row)}
-                    disabled={runningId === row.id}
+                    disabled={runningId === row.id || row.agent_id !== null}
+                    title={row.agent_id ? "This job runs on its agent." : undefined}
                   >
                     {runningId === row.id ? "Running…" : "Run now"}
                   </button>
@@ -428,6 +457,7 @@ export function JobsTab() {
           editor={editor}
           servers={servers}
           destinations={destinations}
+          agents={agents}
           onClose={() => setEditor({ mode: "closed" })}
           onSaved={load}
         />

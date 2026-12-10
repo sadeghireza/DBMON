@@ -139,6 +139,8 @@ class JobRead(SQLModel):
     name: str
     server_id: int
     server_name: str = ""
+    agent_id: int | None = None
+    agent_name: str = ""
     server_database: str = ""
     schedule_cron: str = ""
     timezone: str = "Asia/Tehran"
@@ -156,6 +158,7 @@ class JobRead(SQLModel):
 class JobWrite(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     server_id: int = Field(ge=1)
+    agent_id: int | None = None
     schedule_cron: str = Field(min_length=1, max_length=100)
     timezone: str = Field(default="Asia/Tehran", max_length=100)
     storage_target: str = Field(min_length=1, max_length=1000)
@@ -273,6 +276,71 @@ class TelegramUpdate(BaseModel):
     bot_token: str | None = Field(default=None, max_length=200)
     chat_id: str | None = Field(default=None, max_length=100)
     enabled: bool = True
+
+
+class AgentRead(BaseModel):
+    id: int
+    name: str
+    revoked: bool
+    paired: bool
+    last_seen_at: datetime | None = None
+    version: str = ""
+    created_at: datetime
+    jobs: list[str] = Field(default_factory=list)
+
+
+class AgentCreated(AgentRead):
+    token: str
+    pairing_expires_at: datetime | None = None
+
+
+class AgentCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class AgentPair(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    version: str = Field(default="", max_length=50)
+
+
+class AgentPaired(BaseModel):
+    agent_id: int
+    name: str
+    credential: str
+
+
+class AgentJobRead(BaseModel):
+    job_id: int
+    name: str
+    schedule_cron: str
+    storage_target: str
+    engine: str
+    engine_version: str
+    host: str
+    port: int
+    database: str
+    username: str
+    password: str = Field(repr=False)
+
+
+class AgentStart(BaseModel):
+    job_id: int = Field(ge=1)
+
+
+class AgentStartRead(BaseModel):
+    run_id: int
+
+
+class AgentReport(BaseModel):
+    run_id: int = Field(ge=1)
+    status: str = Field(pattern="^(verified|verified_remote|failed|timed_out)$")
+    size_bytes: int | None = Field(default=None, ge=0)
+    sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
+    artifact_path: str | None = Field(default=None, max_length=2000)
+    manifest_path: str | None = Field(default=None, max_length=2000)
+    log_path: str | None = Field(default=None, max_length=2000)
+    error: str | None = Field(default=None, max_length=2000)
+    manifest: dict[str, object] | None = None
 
 
 class RunHealthRead(BaseModel):

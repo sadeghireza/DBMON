@@ -117,6 +117,16 @@ def build_parser() -> argparse.ArgumentParser:
     scheduler_run.add_argument("--owner", help="Lock owner label")
     scheduler_run.add_argument("--database-url")
 
+    agent = sub.add_parser("agent", help="Run the outbound-only backup agent")
+    agent_sub = agent.add_subparsers(dest="agent_command", required=True)
+    agent_run = agent_sub.add_parser("run", help="Pair if needed, then poll for jobs")
+    agent_run.add_argument("--server-url", help="DBMON base URL, for example https://dbmon.example.com")
+    agent_run.add_argument("--token-file", help="Pairing token or saved credential file")
+    agent_run.add_argument("--interval", type=int, help="Seconds between polls")
+    agent_run.add_argument("--once", action="store_true", help="Poll once and exit")
+    agent_run.add_argument("--workdir")
+    agent_run.add_argument("--log-dir")
+
     return parser
 
 
@@ -447,6 +457,59 @@ def scheduler_run_command(args: argparse.Namespace) -> int:
     return scheduler_main(argv)
 
 
+def agent_run_command(args: argparse.Namespace, settings: Settings) -> int:
+    """Pair the agent if needed, then poll for and run its jobs."""
+    import time
+    from urllib.parse import urlparse
+
+    from app import __version__
+    from app.services.agent_client import AgentClient, AgentHttpError
+    from app.services.agent_runner import run_agent_once
+    from app.services.agents import PAIRING_PREFIX
+
+    server_url = args.server_url or settings.agent_server_url
+    if not server_url:
+        print("Error: --server-url or DBMON_AGENT_SERVER_URL is required.", file=sys.stderr)
+        return 2
+    parsed = urlparse(server_url)
+    if parsed.scheme != "https" and parsed.hostname not in {"127.0.0.1", "localhost"}:
+        print("Error: the agent needs an https:// server URL.", file=sys.stderr)
+        return 2
+    token_path = Path(args.token_file or settings.agent_token_file)
+    if not token_path.is_file():
+        print(f"Error: token file {token_path} was not found.", file=sys.stderr)
+        return 2
+    token = token_path.read_text(encoding="utf-8").strip()
+    client = AgentClient(server_url, token, version=__version__)
+    if token.startswith(PAIRING_PREFIX):
+        try:
+            credential = client.pair(token)
+        except AgentHttpError as exc:
+            print(f"Error: pairing failed: {exc}", file=sys.stderr)
+            return 1
+        token_path.write_text(credential + "\n", encoding="utf-8")
+        token_path.chmod(0o600)
+        client.token = credential
+        print(f"Paired with {server_url}. The credential is saved in {token_path}.")
+    if args.workdir:
+        settings = settings.model_copy(update={"workdir": args.workdir})
+    if args.log_dir:
+        settings = settings.model_copy(update={"log_dir": args.log_dir})
+    interval = args.interval or settings.agent_interval_seconds
+    while True:
+        try:
+            count = run_agent_once(client, settings)
+        except AgentHttpError as exc:
+            print(f"Poll failed: {exc}", file=sys.stderr)
+            if exc.status == 401:
+                return 1
+        else:
+            print(f"Poll finished: jobs={count}", flush=True)
+        if args.once:
+            return 0
+        time.sleep(interval)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -470,6 +533,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return integrity_check(args, settings)
         if args.command == "scheduler" and args.scheduler_command == "run":
             return scheduler_run_command(args)
+        if args.command == "agent" and args.agent_command == "run":
+            return agent_run_command(args, settings)
     except (DbmonError, AuthError, SecretKeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

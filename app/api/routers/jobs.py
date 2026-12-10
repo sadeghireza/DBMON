@@ -12,7 +12,7 @@ from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error, field_errors
 from app.config import Settings
 from app.core.schedule import CronExpression, InvalidCron, next_runs
-from app.models import BackupJob, BackupRun, Destination, Server
+from app.models import Agent, BackupJob, BackupRun, Destination, Server
 from app.schemas import (
     JobCreate,
     JobRead,
@@ -29,12 +29,15 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 def to_read(session: Session, row: BackupJob) -> JobRead:
     """Convert a row and its server names for the panel."""
     server = session.get(Server, row.server_id)
+    agent = session.get(Agent, row.agent_id) if row.agent_id else None
     return JobRead(
         id=row.id or 0,
         name=row.name,
         server_id=row.server_id,
         server_name=server.name if server else "",
         server_database=server.database if server else "",
+        agent_id=row.agent_id,
+        agent_name=agent.name if agent else "",
         schedule_cron=row.schedule_cron,
         timezone=row.timezone,
         storage_target=row.storage_target,
@@ -79,6 +82,10 @@ def _validate(
         errors["timezone"] = f"Unknown timezone: {payload.timezone}."
     if not payload.storage_target.strip():
         errors["storage_target"] = "Choose a storage destination."
+    if payload.agent_id is not None:
+        agent = session.get(Agent, payload.agent_id)
+        if agent is None or agent.revoked:
+            errors["agent_id"] = "Choose a live agent."
     if payload.remote_destination_id is not None:
         destination = session.get(Destination, payload.remote_destination_id)
         if destination is None:
@@ -91,6 +98,7 @@ def _validate(
 def _apply(row: BackupJob, payload: JobCreate | JobUpdate) -> None:
     row.name = payload.name.strip()
     row.server_id = payload.server_id
+    row.agent_id = payload.agent_id
     row.schedule_cron = payload.schedule_cron.strip()
     row.timezone = payload.timezone
     row.storage_target = payload.storage_target.strip()
@@ -197,6 +205,8 @@ def run_now(
     job = session.get(BackupJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
+    if job.agent_id is not None:
+        return field_error(409, "job", "This job runs on its agent. Use the agent poll.")
     try:
         return to_run_read(session, *run_job_now(session, job, settings, actor="panel"))
     except JobAlreadyRunning as exc:

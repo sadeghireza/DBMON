@@ -9,6 +9,8 @@ from sqlalchemy.engine import Engine
 
 from app import __version__
 from app.api.routers import (
+    agent_api,
+    agents,
     alert_settings,
     auth,
     destinations,
@@ -55,6 +57,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(runs.router)
     app.include_router(alert_settings.router)
     app.include_router(notifications.router)
+    app.include_router(agents.router)
+    app.include_router(agent_api.router)
     return app
 
 

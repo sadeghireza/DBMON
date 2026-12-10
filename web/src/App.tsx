@@ -8,12 +8,13 @@ import {
   type Health,
   type Session,
 } from "./api";
+import { AgentsTab } from "./agents";
 import { LoginScreen } from "./auth";
 import { JobsTab } from "./jobs";
 import { RunsPanel } from "./runs";
 import { AlertsTab, DestinationsTab, ServersTab } from "./settings";
 
-type View = "settings" | "jobs" | "runs";
+type View = "settings" | "jobs" | "agents" | "runs";
 type SettingsTab = "servers" | "destinations" | "alerts";
 
 export default function App() {
@@ -105,6 +106,12 @@ export default function App() {
         <button className={view === "jobs" ? "view active" : "view"} onClick={() => setView("jobs")}>
           Jobs
         </button>
+        <button
+          className={view === "agents" ? "view active" : "view"}
+          onClick={() => setView("agents")}
+        >
+          Agents
+        </button>
         <button className={view === "runs" ? "view active" : "view"} onClick={() => setView("runs")}>
           Runs
         </button>
@@ -112,6 +119,8 @@ export default function App() {
 
       {view === "jobs" ? (
         <JobsTab />
+      ) : view === "agents" ? (
+        <AgentsTab />
       ) : view === "settings" ? (
         <>
           <div className="tabs" role="tablist" aria-label="Settings">

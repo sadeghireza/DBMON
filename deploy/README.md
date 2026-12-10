@@ -34,5 +34,29 @@ scheduler wakes every 30 seconds and can be tested with:
 
 The scheduler unit name is `dbmon-scheduler.service`.
 
+## Environment file and port
+
+The shipped API unit reads `/etc/dbmon/dbmon.env` and binds port 8000. Some
+sites use `/opt/dbmon/.env` and a different port, for example 8092. You do not
+need to edit the shipped unit:
+
+```bash
+sudo ln -s /opt/dbmon/.env /etc/dbmon/dbmon.env
+sudo mkdir -p /etc/systemd/system/dbmon-api.service.d
+sudo tee /etc/systemd/system/dbmon-api.service.d/port.conf >/dev/null <<'DROPIN'
+[Service]
+ExecStart=
+ExecStart=/opt/dbmon/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8092
+DROPIN
+sudo systemctl daemon-reload
+sudo systemctl restart dbmon-api
+```
+
+The empty `ExecStart=` clears the shipped value before the drop-in sets the
+new one.
+
+The agent unit is separate and runs on the database server. See
+`docs/AGENT.md`.
+
 See `docs/RUNBOOK.md` for install, first backup, retention and restore drill
 steps.

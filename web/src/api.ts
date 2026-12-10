@@ -58,6 +58,8 @@ export interface Job {
   name: string;
   server_id: number;
   server_name: string;
+  agent_id: number | null;
+  agent_name: string;
   server_database: string;
   schedule_cron: string;
   timezone: string;
@@ -72,7 +74,26 @@ export interface Job {
   created_at: string | null;
 }
 
-export type JobInput = Omit<Job, "id" | "server_name" | "server_database" | "created_at">;
+export type JobInput = Omit<
+  Job,
+  "id" | "server_name" | "agent_name" | "server_database" | "created_at"
+>;
+
+export interface Agent {
+  id: number;
+  name: string;
+  revoked: boolean;
+  paired: boolean;
+  last_seen_at: string | null;
+  version: string;
+  created_at: string;
+  jobs: string[];
+}
+
+export interface AgentCreated extends Agent {
+  token: string;
+  pairing_expires_at: string | null;
+}
 
 export interface SchedulePreview {
   next_runs: string[];
@@ -362,6 +383,12 @@ export const deleteDestination = (id: number) =>
 
 export const testDestination = (id: number) =>
   request<TestResult>(`/api/destinations/${id}/test`, { method: "POST" });
+
+export const fetchAgents = () => request<Agent[]>("/api/agents");
+export const createAgent = (name: string) =>
+  request<AgentCreated>("/api/agents", { method: "POST", body: body({ name }) });
+export const revokeAgent = (id: number) =>
+  request<Agent>(`/api/agents/${id}/revoke`, { method: "POST" });
 
 export const setJobRemote = (id: number, remoteDestinationId: number | null) =>
   request<Job>(`/api/jobs/${id}/remote`, {

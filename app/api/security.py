@@ -20,7 +20,16 @@ from app.services.auth import (
 )
 
 COOKIE_NAME = "dbmon_session"
-PUBLIC_PATHS = frozenset({"/api/health", "/api/auth/login"})
+PUBLIC_PATHS = frozenset(
+    {
+        "/api/health",
+        "/api/auth/login",
+        "/api/agent/pair",
+        "/api/agent/jobs",
+        "/api/agent/runs",
+        "/api/agent/report",
+    }
+)
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 CSP = (
     "default-src 'self'; "
