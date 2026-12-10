@@ -14,6 +14,7 @@ from app.api.deps import get_app_settings, get_session
 from app.api.security import COOKIE_NAME, is_https
 from app.config import Settings
 from app.models import AdminUser
+from app.services.audit import AuditActor, record_audit
 from app.services.auth import (
     SESSION_HOURS,
     check_rate_limit,
@@ -91,6 +92,15 @@ def login(
     username = payload.username.strip()
     limit = check_rate_limit(session, username=username, ip=ip)
     if not limit.allowed:
+        record_audit(
+            session,
+            action="failed-login",
+            entity_type="user",
+            entity_name=username,
+            field_name="login",
+            new_value="rate limited",
+            actor=AuditActor(username=username, client_ip=ip),
+        )
         minutes = max(1, limit.retry_after_seconds // 60)
         return error(
             429,
@@ -101,6 +111,16 @@ def login(
     admin = find_admin(session, username)
     if admin is None or not verify_password(admin.password_hash, payload.password):
         record_attempt(session, username=username, ip=ip, success=False)
+        record_audit(
+            session,
+            action="failed-login",
+            entity_type="user",
+            entity_id=admin.id if admin else None,
+            entity_name=username,
+            field_name="login",
+            new_value="invalid credentials",
+            actor=AuditActor(username=username, client_ip=ip),
+        )
         logger.warning("login failed user=%s ip=%s", username, ip)
         return error(401, "Invalid username or password.")
 
@@ -113,12 +133,32 @@ def login(
             return LoginResponse(totp_required=True)
         if not verify_totp(admin, payload.totp_code):
             record_attempt(session, username=username, ip=ip, success=False)
+            record_audit(
+                session,
+                action="failed-login",
+                entity_type="user",
+                entity_id=admin.id,
+                entity_name=username,
+                field_name="totp",
+                new_value="invalid code",
+                actor=AuditActor(username=username, client_ip=ip),
+            )
             session.add(admin)
             session.commit()
             logger.warning("login failed user=%s ip=%s reason=totp", username, ip)
             return error(401, "The code is not valid. Wait for the next code and try again.")
 
     record_attempt(session, username=username, ip=ip, success=True)
+    record_audit(
+        session,
+        action="login",
+        entity_type="user",
+        entity_id=admin.id,
+        entity_name=admin.username,
+        field_name="session",
+        new_value="started",
+        actor=AuditActor(user_id=admin.id, username=admin.username, client_ip=ip),
+    )
     token, row = create_session(
         session,
         admin,
@@ -157,6 +197,21 @@ def logout(
     row = find_session(session, token) if token else None
     if row is not None:
         revoke_session(session, row)
+        record_audit(
+            session,
+            action="logout",
+            entity_type="user",
+            entity_id=row.admin_id,
+            entity_name=getattr(request.state, "admin", ""),
+            field_name="session",
+            old_value="live",
+            new_value="revoked",
+            actor=AuditActor(
+                user_id=getattr(request.state, "admin_id", None),
+                username=getattr(request.state, "admin", ""),
+                client_ip=client_ip(request),
+            ),
+        )
     response.delete_cookie(COOKIE_NAME, path="/")
     return {"ok": True}
 

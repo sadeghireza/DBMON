@@ -10,6 +10,7 @@ import {
 } from "./api";
 import { AgentsTab } from "./agents";
 import { ArtifactsView } from "./artifacts";
+import { AuditView } from "./audit";
 import { LoginScreen } from "./auth";
 import { DashboardView, ServerView } from "./dashboard";
 import { JobsTab } from "./jobs";
@@ -26,6 +27,7 @@ type View =
   | "servers"
   | "storage"
   | "agents"
+  | "audit"
   | "settings";
 
 const NAV: { label: string; items: { view: View; label: string; icon: IconName }[] }[] = [
@@ -48,7 +50,10 @@ const NAV: { label: string; items: { view: View; label: string; icon: IconName }
   },
   {
     label: "System",
-    items: [{ view: "settings", label: "Settings", icon: "settings" }],
+    items: [
+      { view: "audit", label: "Audit log", icon: "runs" },
+      { view: "settings", label: "Settings", icon: "settings" },
+    ],
   },
 ];
 
@@ -61,6 +66,7 @@ const TITLES: Record<View, { title: string; subtitle: string }> = {
   servers: { title: "Servers", subtitle: "Source databases" },
   storage: { title: "Storage", subtitle: "Destinations and remote copies" },
   agents: { title: "Agents", subtitle: "Outbound backup runners" },
+  audit: { title: "Audit log", subtitle: "Who changed what, field by field" },
   settings: { title: "Settings", subtitle: "Alert channels" },
 };
 
@@ -212,6 +218,7 @@ export default function App() {
           {view === "servers" && <ServersTab />}
           {view === "storage" && <DestinationsTab />}
           {view === "agents" && <AgentsTab />}
+          {view === "audit" && <AuditView />}
           {view === "settings" && <AlertsTab />}
         </div>
       </main>

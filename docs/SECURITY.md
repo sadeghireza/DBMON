@@ -36,7 +36,7 @@ what is not, and what the operator must do.
 
 - `dbmon admin totp` prints the `otpauth://` URI and the secret, then asks for
   one 6-digit code to confirm. The secret is encrypted with
-  `DBMON_SECRET_KEY` before it is stored.
+  `DBMON_FIELD_KEY` before it is stored.
 - Login asks for the code after the password. One code works once: the time
   step is stored, and a code from that step or an older step is refused.
 - Set `DBMON_REQUIRE_TOTP=true` to refuse a password-only login for an admin
@@ -53,9 +53,19 @@ what is not, and what the operator must do.
 
 ### Secret key
 
-- `DBMON_SECRET_KEY` comes from the environment only. The service refuses to
-  start when it is missing or shorter than 32 characters.
-- The key encrypts database passwords, destination secrets and TOTP secrets.
+- `DBMON_FIELD_KEY` comes from the environment only (for example
+  `/etc/dbmon/dbmon.env`, mode `0600`). The service refuses to start when it is
+  missing or is not a valid Fernet key. Older deployments can set the legacy
+  `DBMON_SECRET_KEY` instead; this legacy name is deprecated.
+- The key encrypts database passwords, destination secrets, SMTP and webhook
+  secrets, the Telegram token and TOTP secrets. A key id is stored beside every
+  ciphertext.
+- Agent tokens are one-way SHA-256 hashes, not encrypted values, because they
+  only need verification and never need to be read back.
+- Rotate with `DBMON_FIELD_KEY_OLD=<old>` and `DBMON_FIELD_KEY=<new>`, then
+  `dbmon secrets rotate`. The command re-encrypts all rows in one transaction.
+- A database backup without the env key cannot be decrypted. Back up the env
+  file separately, with the same access control.
 - Session tokens and CSRF tokens are never logged and never stored in clear
   form (the session token is hashed; the CSRF token stays server-side and is
   sent only to the logged-in panel).
@@ -83,8 +93,9 @@ Every response carries:
   and forwards to `127.0.0.1:8000`. Restrict the proxy to the office network
   or a VPN. The session cookie is only `Secure` when the proxy sends
   `X-Forwarded-Proto: https`.
-- **No audit trail of settings changes.** Backup, retention and scheduler
-  actions are audited; login is logged. Server and destination edits are not.
+- **The audit log is append-only by design.** It has no update or delete
+  endpoint. A database administrator with direct write access can still alter
+  rows.
 - **No per-IP firewall or account lockout beyond the 15-minute window.** A
   long attack on one account is limited, not blocked forever.
 - **No protection against a compromised host.** Root on the server can read
@@ -92,7 +103,7 @@ Every response carries:
 
 ## Operator steps
 
-1. Set `DBMON_SECRET_KEY` in the environment file. Keep the file `0600` and
+1. Set `DBMON_FIELD_KEY` in the environment file. Keep the file `0600` and
    owned by the service user.
 2. Run `dbmon admin create --username admin`.
 3. Optional but recommended: run `dbmon admin totp`, scan or type the secret
@@ -102,9 +113,10 @@ Every response carries:
    `/api` and the built panel.
 5. Test: log in, press **Lock**, and confirm that `/api/servers` returns 401
    without a session.
-6. Rotate `DBMON_SECRET_KEY` by re-entering the database passwords,
-   destination secrets and TOTP enrollment after the change. Encrypted values
-   from the old key cannot be read with the new one.
+6. Rotate with `DBMON_FIELD_KEY_OLD=<old>` and `DBMON_FIELD_KEY=<new>`, then
+   run `dbmon secrets rotate`. Re-entering values is not necessary.
+7. Open **Audit log** in the panel to review changes. Filter by user, entity,
+   action or date, and export CSV.
 
 ## Report a problem
 

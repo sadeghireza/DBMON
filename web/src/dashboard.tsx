@@ -9,6 +9,7 @@ import {
   type DashboardJob,
   type DashboardServer,
 } from "./api";
+import { AuditHistory } from "./audit";
 import { formatBytes, formatDate, formatDuration, formatTime } from "./format";
 import { EmptyState, StatusChip } from "./ui";
 
@@ -351,6 +352,12 @@ export function ServerView({
             <span className="mono">{server.jobs.length}</span>
           </span>
         </div>
+      </section>
+      <section className="panel">
+        <div className="panel-head">
+          <h3>History</h3>
+        </div>
+        <AuditHistory entityType="server" entityId={serverId} />
       </section>
       <section className="panel">
         <div className="panel-head">

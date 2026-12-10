@@ -22,6 +22,9 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./dbmon.db"
     secret_key: SecretStr = SecretStr("")
+    field_key: SecretStr = SecretStr("")
+    field_key_id: str = ""
+    local_timezone: str = "Asia/Tehran"
     storage_root: str = "./backups"
     workdir: str = "./work"
     log_dir: str = "./logs"
@@ -63,7 +66,7 @@ def get_settings() -> Settings:
 
 
 def check_secret_key(settings: Settings) -> str:
-    """Return the secret key, or raise a startup error when it is unusable."""
+    """Return the legacy secret key, or raise a startup error."""
     value = settings.secret_key.get_secret_value()
     if not value:
         raise RuntimeError("DBMON_SECRET_KEY is not set. The service will not start.")
@@ -72,6 +75,27 @@ def check_secret_key(settings: Settings) -> str:
             f"DBMON_SECRET_KEY is too short. Use at least {MIN_SECRET_KEY_LENGTH} characters."
         )
     return value
+
+
+def field_key(settings: Settings) -> tuple[str, str]:
+    """Return the field encryption key and its id.
+
+    ``DBMON_FIELD_KEY`` is the normal key. The legacy ``DBMON_SECRET_KEY``
+    is accepted as a fallback so an upgrade does not stop the service.
+    """
+    value = settings.field_key.get_secret_value()
+    fallback = False
+    if not value:
+        value = settings.secret_key.get_secret_value()
+        fallback = True
+    if not value:
+        raise RuntimeError("DBMON_FIELD_KEY is not set. The service will not start.")
+    if len(value) < MIN_SECRET_KEY_LENGTH:
+        raise RuntimeError("DBMON_FIELD_KEY is too short.")
+    key_id = settings.field_key_id.strip()
+    if not key_id:
+        key_id = "legacy" if fallback else "primary"
+    return value, key_id
 
 
 def tool_path_from_env(tool: str, version: str) -> str | None:

@@ -147,6 +147,48 @@ export interface RetentionPreview {
   skipped: string[];
 }
 
+export interface AuditRow {
+  id: number;
+  occurred_at: string;
+  local_time: string;
+  timezone: string;
+  user_id: number | null;
+  username: string;
+  client_ip: string;
+  action: string;
+  entity_type: string;
+  entity_id: number | null;
+  entity_name: string;
+  field_name: string;
+  old_value: string | null;
+  new_value: string | null;
+}
+
+export interface AuditPage {
+  items: AuditRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AuditOptions {
+  users: string[];
+  actions: string[];
+  entity_types: string[];
+}
+
+export interface AuditFilters {
+  username?: string;
+  entity_type?: string;
+  action?: string;
+  entity_id?: number;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+  page_size?: number;
+}
+
 export interface Artifact {
   run_id: number;
   job_id: number;
@@ -490,6 +532,21 @@ export const fetchRetentionPlan = (id: number) =>
 export const fetchRetentionPreview = (id: number) =>
   request<RetentionPreview>(`/api/jobs/${id}/retention-preview`, { method: "POST" });
 export const fetchArtifacts = () => request<Artifact[]>("/api/artifacts");
+export const fetchAudit = (filters: AuditFilters = {}) =>
+  request<AuditPage>(`/api/audit?${auditQuery(filters)}`);
+export const fetchAuditOptions = () => request<AuditOptions>("/api/audit/options");
+export const auditCsvUrl = (filters: AuditFilters = {}) =>
+  `/api/audit/export.csv?${auditQuery(filters)}`;
+
+function auditQuery(filters: AuditFilters): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "" && value !== null) {
+      params.set(key, String(value));
+    }
+  }
+  return params.toString();
+}
 export const setArtifactHold = (runId: number, held: boolean) =>
   request<Artifact>(`/api/artifacts/${runId}/hold`, {
     method: "POST",

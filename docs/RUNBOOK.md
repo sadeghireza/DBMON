@@ -23,7 +23,8 @@ python3 -m venv .venv
 Copy `.env.example` to `/etc/dbmon/dbmon.env` and set at least:
 
 - `DBMON_DATABASE_URL=sqlite:////var/lib/dbmon/dbmon.db`
-- `DBMON_SECRET_KEY` (generate with the command in the README)
+- `DBMON_FIELD_KEY` (generate with the command in the README)
+- `DBMON_LOCAL_TIMEZONE` (default `Asia/Tehran`)
 - `DBMON_STORAGE_ROOT=/var/lib/dbmon/backups`
 - `DBMON_WORKDIR=/var/lib/dbmon/work`
 - `DBMON_LOG_DIR=/var/lib/dbmon/logs`
@@ -328,14 +329,14 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/settings/telegram/test \
   -H "X-CSRF-Token: <token>"
 ```
 
-The bot token and the chat id are encrypted with `DBMON_SECRET_KEY` and are
+The bot token and the chat id are encrypted with `DBMON_FIELD_KEY` and are
 never returned by `GET /api/settings/telegram`; it reports only `configured`
 and `enabled`. Each message has the run id, the job name, what failed and
 the UTC time. Sent events are recorded in `alert_deliveries`, so a failed
 backup produces one message even if the scheduler retries the job.
 
 If no message arrives, check that the bot is a member of the chat, that the
-token is current, and that `DBMON_SECRET_KEY` did not change after the token
+token is current, and that `DBMON_FIELD_KEY` did not change after the token
 was saved.
 
 ## 11. Set up email alerts
@@ -351,7 +352,7 @@ Use an SMTP relay that accepts mail from the DBMON host.
    the same host that does not offer TLS.
 5. Keep **Enabled** on, press **Save email**, then **Send test email**.
 
-The password is encrypted with `DBMON_SECRET_KEY` and is never returned by
+The password is encrypted with `DBMON_FIELD_KEY` and is never returned by
 the API. `GET /api/settings/email` reports `password_set` only. The same
 events as Telegram go to this mailbox: failed backup, failed restore test
 and missing remote copy. Each channel records its own delivery, so email
@@ -434,7 +435,8 @@ read the error and the manifest summary. The run log path is on the run row.
 | Job never runs | Cron or timezone is wrong, or the job is disabled | Run `dbmon scheduler run --once`, then use **Why did a run not start** below. |
 | Job is `locked` in the log | A backup of the same job is still running | Wait for the run to finish. Do not start a second scheduler. |
 | `missed_run` audit | The scheduler was down for more than 6 hours | Run the job by hand if a fresh backup is needed. |
-| `DBMON_SECRET_KEY is not set` | The environment file is not loaded | Check the systemd unit and the file permissions. |
+| `DBMON_FIELD_KEY is not set` | The environment file is not loaded | Check the systemd unit and the file permissions. |
+| `The stored credential cannot be decrypted` | The field key changed without rotation | Restore the old key, then run `dbmon secrets rotate` |
 | Retention skips a file | Manifest is missing or outside the root | Inspect the path. Do not delete the file by hand without a backup. |
 | `manifest_missing` | The sidecar is absent | Run a new backup. Do not restore the artifact. |
 | `remote_copy_error` | The second destination refused the copy | Check SFTP access or the S3 keys and endpoint. The run is `failed`; no file was deleted. |

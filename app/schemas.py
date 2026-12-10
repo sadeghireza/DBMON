@@ -515,6 +515,36 @@ class AgentReport(BaseModel):
     manifest: dict[str, object] | None = None
 
 
+class AuditRead(BaseModel):
+    id: int
+    occurred_at: datetime
+    local_time: datetime
+    timezone: str
+    user_id: int | None = None
+    username: str = ""
+    client_ip: str = ""
+    action: str
+    entity_type: str
+    entity_id: int | None = None
+    entity_name: str = ""
+    field_name: str = ""
+    old_value: str | None = None
+    new_value: str | None = None
+
+
+class AuditPage(BaseModel):
+    items: list[AuditRead] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 50
+
+
+class AuditOptions(BaseModel):
+    users: list[str] = Field(default_factory=list)
+    actions: list[str] = Field(default_factory=list)
+    entity_types: list[str] = Field(default_factory=list)
+
+
 class RunHealthRead(BaseModel):
     run_id: int
     local: str

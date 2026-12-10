@@ -63,7 +63,7 @@ sudo chown dbmon-agent:dbmon-agent /opt/dbmon-agent/agent.env
 sudo chmod 700 /var/lib/dbmon
 ```
 
-The agent never needs `DBMON_SECRET_KEY` or a database URL. It does not read
+The agent never needs `DBMON_FIELD_KEY` or a database URL. It does not read
 the DBMON database.
 
 ## 2. systemd unit

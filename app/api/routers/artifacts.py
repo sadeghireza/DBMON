@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 
-from app.api.deps import get_session
+from app.api.deps import get_app_settings, get_session
+from app.config import Settings
 from app.models import BackupJob, BackupRun
 from app.schemas import ArtifactRead, HoldUpdate
+from app.services.audit import actor_from_request, record_audit
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -61,7 +63,9 @@ def list_artifacts(
 def set_hold(
     run_id: int,
     payload: HoldUpdate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ) -> ArtifactRead:
     """Pin or unpin one artifact. Retention skips every held artifact."""
     run = session.get(BackupRun, run_id)
@@ -69,10 +73,24 @@ def set_hold(
         raise HTTPException(status_code=404, detail="Run not found.")
     if run.status == "expired" and payload.held:
         raise HTTPException(status_code=409, detail="An expired run has no file to hold.")
+    was_held = run.held
     run.held = payload.held
     session.add(run)
     session.commit()
     session.refresh(run)
+    if was_held != run.held:
+        record_audit(
+            session,
+            action="update",
+            entity_type="job",
+            entity_id=run.job_id,
+            entity_name=f"run:{run.id}",
+            field_name="held",
+            old_value=str(was_held).lower(),
+            new_value=str(run.held).lower(),
+            actor=actor_from_request(request),
+            timezone=settings.local_timezone,
+        )
     return to_read(session, run)
 
 

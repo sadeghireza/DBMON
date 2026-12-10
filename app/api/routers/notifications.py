@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlmodel import Session
 
-from app.api.deps import get_session
+from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error, field_errors
+from app.config import Settings
 from app.models import EmailSetting, SmsSetting, WebhookSetting
 from app.schemas import (
     EmailRead,
@@ -17,6 +18,7 @@ from app.schemas import (
     WebhookRead,
     WebhookUpdate,
 )
+from app.services.audit import actor_from_request, audit_changes, model_values
 from app.services.email_alert import (
     load_config as load_email_config,
 )
@@ -39,6 +41,9 @@ from app.services.webhook_alert import (
 from app.services.webhook_alert import send_test_webhook
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
+EMAIL_FIELDS = ("host", "port", "username", "from_address", "to_address", "use_tls", "enabled")
+WEBHOOK_FIELDS = ("url", "enabled")
+SMS_FIELDS = ("provider", "account_id", "from_number", "enabled")
 
 
 def email_read(session: Session) -> EmailRead:
@@ -63,7 +68,12 @@ def read_email(session: Session = Depends(get_session)) -> EmailRead:
 
 
 @router.put("/email", response_model=EmailRead)
-def write_email(payload: EmailUpdate, session: Session = Depends(get_session)):
+def write_email(
+    payload: EmailUpdate,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+):
     """Save SMTP settings. An empty password keeps the stored one."""
     errors: dict[str, str] = {}
     host = payload.host.strip()
@@ -81,6 +91,7 @@ def write_email(payload: EmailUpdate, session: Session = Depends(get_session)):
         errors["password"] = "A password is required with a user name."
     if errors:
         return field_errors(400, errors)
+    before = model_values(row, EMAIL_FIELDS) if row is not None else {}
     save_email_config(
         session,
         host=host,
@@ -91,6 +102,23 @@ def write_email(payload: EmailUpdate, session: Session = Depends(get_session)):
         use_tls=payload.use_tls,
         enabled=payload.enabled,
         password=(payload.password or None),
+    )
+    current = session.get(EmailSetting, 1)
+    after = model_values(current, EMAIL_FIELDS) if current is not None else {}
+    if payload.password:
+        before["password"] = "set"
+        after["password"] = payload.password
+    audit_changes(
+        session,
+        action="update",
+        entity_type="notification channel",
+        entity_id=1,
+        entity_name="email",
+        before=before,
+        after=after,
+        secret_fields={"password"},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
     )
     return email_read(session)
 
@@ -119,16 +147,40 @@ def read_webhook(session: Session = Depends(get_session)) -> WebhookRead:
 
 
 @router.put("/webhook", response_model=WebhookRead)
-def write_webhook(payload: WebhookUpdate, session: Session = Depends(get_session)):
+def write_webhook(
+    payload: WebhookUpdate,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+):
     """Save the URL and a new shared secret when one is given."""
     url = payload.url.strip()
     if url and not url.startswith(("http://", "https://")):
         return field_error(400, "url", "The URL must start with http:// or https://.")
+    row = session.get(WebhookSetting, 1)
+    before = model_values(row, WEBHOOK_FIELDS) if row is not None else {}
     save_webhook_config(
         session,
         url=url,
         enabled=payload.enabled,
         secret=payload.secret if payload.secret is not None else None,
+    )
+    current = session.get(WebhookSetting, 1)
+    after = model_values(current, WEBHOOK_FIELDS) if current is not None else {}
+    if payload.secret is not None:
+        before["secret"] = "set"
+        after["secret"] = payload.secret
+    audit_changes(
+        session,
+        action="update",
+        entity_type="notification channel",
+        entity_id=1,
+        entity_name="webhook",
+        before=before,
+        after=after,
+        secret_fields={"secret"},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
     )
     return webhook_read(session)
 
@@ -159,8 +211,15 @@ def read_sms(session: Session = Depends(get_session)) -> SmsRead:
 
 
 @router.put("/sms", response_model=SmsRead)
-def write_sms(payload: SmsUpdate, session: Session = Depends(get_session)):
+def write_sms(
+    payload: SmsUpdate,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+):
     """Save SMS fields for a provider that the site will add later."""
+    row = session.get(SmsSetting, 1)
+    before = model_values(row, SMS_FIELDS) if row is not None else {}
     save_sms_config(
         session,
         provider=payload.provider.strip(),
@@ -168,5 +227,22 @@ def write_sms(payload: SmsUpdate, session: Session = Depends(get_session)):
         from_number=payload.from_number.strip(),
         enabled=payload.enabled,
         password=(payload.password or None),
+    )
+    current = session.get(SmsSetting, 1)
+    after = model_values(current, SMS_FIELDS) if current is not None else {}
+    if payload.password:
+        before["password"] = "set"
+        after["password"] = payload.password
+    audit_changes(
+        session,
+        action="update",
+        entity_type="notification channel",
+        entity_id=1,
+        entity_name="sms",
+        before=before,
+        after=after,
+        secret_fields={"password"},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
     )
     return sms_read(session)

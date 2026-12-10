@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
-from app.api.deps import get_session
+from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error
+from app.config import Settings
 from app.models import Agent, BackupJob
 from app.schemas import AgentCreate, AgentCreated, AgentRead
 from app.services.agents import create_agent, revoke_agent
+from app.services.audit import actor_from_request, audit_changes, model_values
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -38,7 +40,9 @@ def list_agents(session: Session = Depends(get_session)) -> list[AgentRead]:
 @router.post("", response_model=AgentCreated, status_code=201)
 def create(
     payload: AgentCreate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Create an agent and show its pairing token once."""
     name = payload.name.strip()
@@ -46,6 +50,16 @@ def create(
     if existing is not None:
         return field_error(409, "name", "An agent with this name already exists.")
     agent, token = create_agent(session, name)
+    audit_changes(
+        session,
+        action="create",
+        entity_type="agent",
+        entity_id=agent.id,
+        entity_name=agent.name,
+        after=model_values(agent, ("name", "revoked", "version")),
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return AgentCreated(
         **to_read(session, agent).model_dump(),
         token=token,
@@ -54,9 +68,27 @@ def create(
 
 
 @router.post("/{agent_id}/revoke", response_model=AgentRead)
-def revoke(agent_id: int, session: Session = Depends(get_session)):
+def revoke(
+    agent_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+):
     """Revoke an agent. Its next poll is refused."""
     agent = session.get(Agent, agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found.")
-    return to_read(session, revoke_agent(session, agent))
+    before = model_values(agent, ("revoked",))
+    result = revoke_agent(session, agent)
+    audit_changes(
+        session,
+        action="revoke",
+        entity_type="agent",
+        entity_id=result.id,
+        entity_name=result.name,
+        before=before,
+        after=model_values(result, ("revoked",)),
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
+    return to_read(session, result)

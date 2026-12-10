@@ -6,7 +6,7 @@ small probe file, reads it back, compares the bytes and deletes it.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
 from app.api.deps import get_app_settings, get_session
@@ -20,6 +20,7 @@ from app.schemas import (
     DestinationUpdate,
     TestResult,
 )
+from app.services.audit import actor_from_request, audit_changes, model_values
 from app.services.destinations import (
     load_destination_storage,
     probe_destination,
@@ -27,6 +28,11 @@ from app.services.destinations import (
 )
 
 router = APIRouter(prefix="/api/destinations", tags=["destinations"])
+DESTINATION_FIELDS = (
+    "name", "kind", "path", "host", "port", "username", "key_file",
+    "host_key_fingerprint", "bucket", "endpoint_url", "region",
+    "path_style", "min_free_percent", "enabled",
+)
 
 
 def to_read(row: Destination) -> DestinationRead:
@@ -110,7 +116,9 @@ def list_destinations(session: Session = Depends(get_session)) -> list[Destinati
 @router.post("", response_model=DestinationRead, status_code=201)
 def create_destination(
     payload: DestinationCreate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Save a destination. The secret is encrypted once."""
     name = payload.name.strip()
@@ -133,6 +141,19 @@ def create_destination(
         session.delete(row)
         session.commit()
         return failed
+    after = model_values(row, DESTINATION_FIELDS)
+    after["secret"] = payload.secret or ""
+    audit_changes(
+        session,
+        action="create",
+        entity_type="storage destination",
+        entity_id=row.id,
+        entity_name=row.name,
+        after=after,
+        secret_fields={"secret"},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return to_read(row)
 
 
@@ -140,12 +161,15 @@ def create_destination(
 def update_destination(
     destination_id: int,
     payload: DestinationUpdate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Edit a destination. An empty secret keeps the stored one."""
     row = session.get(Destination, destination_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Destination not found.")
+    before = model_values(row, DESTINATION_FIELDS)
     name = payload.name.strip()
     if _name_taken(session, name, exclude_id=destination_id):
         return field_error(409, "name", "A destination with this name already exists.")
@@ -162,11 +186,31 @@ def update_destination(
         failed = _save_secret(session, row, payload.secret)
         if failed is not None:
             return failed
+    after = model_values(row, DESTINATION_FIELDS)
+    if payload.secret:
+        after["secret"] = payload.secret
+    audit_changes(
+        session,
+        action="update",
+        entity_type="storage destination",
+        entity_id=row.id,
+        entity_name=row.name,
+        before=before,
+        after=after,
+        secret_fields={"secret"},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return to_read(row)
 
 
 @router.delete("/{destination_id}", status_code=204)
-def delete_destination(destination_id: int, session: Session = Depends(get_session)):
+def delete_destination(
+    destination_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+):
     """Delete a destination unless a backup job still uses it."""
     row = session.get(Destination, destination_id)
     if row is None:
@@ -180,8 +224,20 @@ def delete_destination(destination_id: int, session: Session = Depends(get_sessi
             "destination",
             f"Backup job '{job.name}' uses this destination. Choose another one first.",
         )
+    before = model_values(row, DESTINATION_FIELDS)
+    name = row.name
     session.delete(row)
     session.commit()
+    audit_changes(
+        session,
+        action="delete",
+        entity_type="storage destination",
+        entity_id=destination_id,
+        entity_name=name,
+        before=before,
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return None
 
 

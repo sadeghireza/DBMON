@@ -43,7 +43,12 @@ from app.services.restore_test import run_restore_test
 from app.services.retention import RetentionReport, apply_retention
 from app.services.runs import finish_run, log_path_for, start_run
 from app.services.runtime import load_execution
-from app.services.secrets import SecretCipher, SecretKeyError, save_credential
+from app.services.secrets import (
+    SecretCipher,
+    SecretKeyError,
+    rotate_from_environment,
+    save_credential,
+)
 from app.services.verify_runs import DestinationCheck, check_run, destinations_for
 
 DEFAULT_PORTS = {Engine.POSTGRESQL.value: 5432, Engine.ORACLE.value: 1521}
@@ -88,6 +93,13 @@ def build_parser() -> argparse.ArgumentParser:
     admin_totp.add_argument("--username")
     admin_totp.add_argument("--disable", action="store_true")
     admin_totp.add_argument("--database-url")
+
+    secrets_parser = sub.add_parser("secrets", help="Rotate encrypted secret values")
+    secrets_sub = secrets_parser.add_subparsers(dest="secrets_command", required=True)
+    rotate = secrets_sub.add_parser(
+        "rotate", help="Re-encrypt rows with the new DBMON_FIELD_KEY"
+    )
+    rotate.add_argument("--database-url")
 
     retention = sub.add_parser("retention", help="Apply or preview retention")
     retention_sub = retention.add_subparsers(dest="retention_command", required=True)
@@ -510,6 +522,18 @@ def agent_run_command(args: argparse.Namespace, settings: Settings) -> int:
         time.sleep(interval)
 
 
+def rotate_secret_values(args: argparse.Namespace, settings: Settings) -> int:
+    """Re-encrypt every stored secret with the new environment key."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    with Session(engine) as session:
+        result = rotate_from_environment(session)
+    print(
+        f"Rotated {result['secrets']} credential rows and {result['totp']} TOTP rows."
+        " No clear value was printed."
+    )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -523,6 +547,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return admin_create(args, settings)
         if args.command == "admin" and args.admin_command == "totp":
             return admin_totp(args, settings)
+        if args.command == "secrets" and args.secrets_command == "rotate":
+            return rotate_secret_values(args, settings)
         if args.command == "retention" and args.retention_command == "apply":
             return apply_retention_job(args, settings)
         if args.command == "restore-test":

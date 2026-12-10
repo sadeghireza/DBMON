@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
 from app.adapters.storage.factory import build_storage
@@ -31,6 +31,7 @@ from app.schemas import (
     SchedulePreview,
     ValidationCheck,
 )
+from app.services.audit import actor_from_request, audit_changes, model_values, record_audit
 from app.services.backup_kinds import kind_for, kinds_for_engine
 from app.services.chains import chain_problem, parent_for
 from app.services.manual_run import JobAlreadyRunning, run_job_now
@@ -40,6 +41,15 @@ from app.services.runtime import build_adapter
 from app.services.secrets import SecretCipher, load_credential
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
+JOB_FIELDS = (
+    "name", "server_id", "agent_id", "backup_kind", "parent_job_id",
+    "schema_only", "dump_format", "parallel_jobs", "schedule_cron", "timezone",
+    "storage_target", "remote_destination_id", "retention_days",
+    "retention_copies", "keep_daily", "keep_weekly", "keep_monthly",
+    "keep_yearly", "size_cap_gb", "remote_retention_days",
+    "remote_retention_copies", "remote_keep_daily", "remote_keep_weekly",
+    "remote_keep_monthly", "remote_keep_yearly", "enabled",
+)
 
 
 def to_read(session: Session, row: BackupJob) -> JobRead:
@@ -364,7 +374,10 @@ def retention_preview(
 
 @router.post("/{job_id}/duplicate", response_model=JobRead, status_code=201)
 def duplicate_job(
-    job_id: int, session: Session = Depends(get_session)
+    job_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ) -> JobRead:
     """Copy a job as a disabled draft with a new name."""
     row = session.get(BackupJob, job_id)
@@ -381,6 +394,26 @@ def duplicate_job(
     session.add(copy)
     session.commit()
     session.refresh(copy)
+    audit_changes(
+        session,
+        action="create",
+        entity_type="job",
+        entity_id=copy.id,
+        entity_name=copy.name,
+        after=model_values(copy, JOB_FIELDS),
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
+    audit_changes(
+        session,
+        action="create",
+        entity_type="schedule",
+        entity_id=copy.id,
+        entity_name=copy.name,
+        after=model_values(copy, ("schedule_cron", "timezone")),
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return to_read(session, copy)
 
 
@@ -407,7 +440,9 @@ def preview_schedule(
 @router.post("", response_model=JobRead, status_code=201)
 def create_job(
     payload: JobCreate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Create one scheduled backup job."""
     errors = _validate(session, payload)
@@ -423,6 +458,26 @@ def create_job(
     session.add(row)
     session.commit()
     session.refresh(row)
+    audit_changes(
+        session,
+        action="create",
+        entity_type="job",
+        entity_id=row.id,
+        entity_name=row.name,
+        after=model_values(row, JOB_FIELDS),
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
+    audit_changes(
+        session,
+        action="create",
+        entity_type="schedule",
+        entity_id=row.id,
+        entity_name=row.name,
+        after=model_values(row, ("schedule_cron", "timezone")),
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return to_read(session, row)
 
 
@@ -430,7 +485,9 @@ def create_job(
 def update_job(
     job_id: int,
     payload: JobUpdate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Edit a job. A bad cron is refused and nothing is saved."""
     row = session.get(BackupJob, job_id)
@@ -439,15 +496,57 @@ def update_job(
     errors = _validate(session, payload, exclude_id=job_id)
     if errors:
         return field_errors(400, errors)
+    before = model_values(row, JOB_FIELDS)
     _apply(row, payload)
     session.add(row)
     session.commit()
     session.refresh(row)
+    audit_changes(
+        session,
+        action="update",
+        entity_type="job",
+        entity_id=row.id,
+        entity_name=row.name,
+        before=before,
+        after=model_values(row, JOB_FIELDS),
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
+    if before.get("agent_id") != row.agent_id:
+        record_audit(
+            session,
+            action="update",
+            entity_type="agent",
+            entity_id=row.agent_id,
+            entity_name=f"job:{row.name}",
+            field_name="agent_id",
+            old_value=str(before.get("agent_id")),
+            new_value=str(row.agent_id),
+            actor=actor_from_request(request),
+            timezone=settings.local_timezone,
+        )
+    if before.get("schedule_cron") != row.schedule_cron or before.get("timezone") != row.timezone:
+        audit_changes(
+            session,
+            action="update",
+            entity_type="schedule",
+            entity_id=row.id,
+            entity_name=row.name,
+            before={key: before.get(key) for key in ("schedule_cron", "timezone")},
+            after=model_values(row, ("schedule_cron", "timezone")),
+            actor=actor_from_request(request),
+            timezone=settings.local_timezone,
+        )
     return to_read(session, row)
 
 
 @router.delete("/{job_id}", status_code=204)
-def delete_job(job_id: int, session: Session = Depends(get_session)):
+def delete_job(
+    job_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+):
     """Delete a job that has no runs. Keep the history of a used job."""
     row = session.get(BackupJob, job_id)
     if row is None:
@@ -459,14 +558,27 @@ def delete_job(job_id: int, session: Session = Depends(get_session)):
             "job",
             f"Job '{row.name}' has runs. Disable it instead to keep the history.",
         )
+    before = model_values(row, JOB_FIELDS)
+    name = row.name
     session.delete(row)
     session.commit()
+    audit_changes(
+        session,
+        action="delete",
+        entity_type="job",
+        entity_id=job_id,
+        entity_name=name,
+        before=before,
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return None
 
 
 @router.post("/{job_id}/run", response_model=RunRead)
 def run_now(
     job_id: int,
+    request: Request,
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_app_settings),
 ):
@@ -477,7 +589,19 @@ def run_now(
     if job.agent_id is not None:
         return field_error(409, "job", "This job runs on its agent. Use the agent poll.")
     try:
-        return to_run_read(session, *run_job_now(session, job, settings, actor="panel"))
+        run, outcome = run_job_now(session, job, settings, actor="panel")
+        record_audit(
+            session,
+            action="run",
+            entity_type="job",
+            entity_id=job.id,
+            entity_name=job.name,
+            field_name="run",
+            new_value=f"run {run.id}: {run.status}",
+            actor=actor_from_request(request),
+            timezone=settings.local_timezone,
+        )
+        return to_run_read(session, run, outcome)
     except JobAlreadyRunning as exc:
         return field_error(409, "job", str(exc))
 
@@ -507,7 +631,9 @@ def to_run_read(session: Session, run: BackupRun, outcome=None) -> RunRead:
 def set_remote_destination(
     job_id: int,
     payload: JobRemoteUpdate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Pick one saved destination for a job, or clear it."""
     job = session.get(BackupJob, job_id)
@@ -523,7 +649,19 @@ def set_remote_destination(
         job.remote_target = None
     else:
         job.remote_destination_id = None
+    before = model_values(job, ("remote_destination_id",))
     session.add(job)
     session.commit()
     session.refresh(job)
+    audit_changes(
+        session,
+        action="update",
+        entity_type="job",
+        entity_id=job.id,
+        entity_name=job.name,
+        before=before,
+        after=model_values(job, ("remote_destination_id",)),
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return to_read(session, job)

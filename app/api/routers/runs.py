@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlmodel import Session, select
 
 from app.adapters.storage.factory import build_storage
@@ -19,6 +19,7 @@ from app.schemas import (
     RunHealthRead,
     RunRead,
 )
+from app.services.audit import actor_from_request, record_audit
 from app.services.destinations import job_remote_storage
 from app.services.restore_test import run_restore_test
 from app.services.run_health import run_health
@@ -140,6 +141,7 @@ def check_run(
 @router.post("/{run_id}/restore-test", response_model=RestoreTestRead)
 def restore_test(
     run_id: int,
+    request: Request,
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_app_settings),
 ):
@@ -161,6 +163,17 @@ def restore_test(
         execution=execution,
         settings=settings,
         remote=execution.remote,
+    )
+    record_audit(
+        session,
+        action="restore",
+        entity_type="job",
+        entity_id=job.id,
+        entity_name=job.name,
+        field_name="restore_test",
+        new_value=result.status,
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
     )
     return RestoreTestRead(
         status=result.status,

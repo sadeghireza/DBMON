@@ -13,6 +13,7 @@ from app.api.routers import (
     agents,
     alert_settings,
     artifacts,
+    audit,
     auth,
     destinations,
     health,
@@ -23,9 +24,9 @@ from app.api.routers import (
     stats,
 )
 from app.api.security import AuthGuardMiddleware, SecurityHeadersMiddleware
-from app.config import Settings, check_secret_key, get_settings
+from app.config import Settings, field_key, get_settings
 from app.db import create_db_engine, create_tables
-from app.services.secrets import SecretCipher
+from app.services.secrets import set_runtime_cipher
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
@@ -35,8 +36,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        key = check_secret_key(config)
-        SecretCipher(key)
+        key, key_id = field_key(config)
+        set_runtime_cipher(key, key_id)
         create_tables(db_engine)
         app.state.engine = db_engine
         yield
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(notifications.router)
     app.include_router(stats.router)
     app.include_router(artifacts.router)
+    app.include_router(audit.router)
     app.include_router(agents.router)
     app.include_router(agent_api.router)
     return app

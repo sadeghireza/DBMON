@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.models import AdminUser
+from app.services.audit import AuditActor, record_audit
 from app.services.auth import (
     csrf_matches,
     find_session,
@@ -20,6 +21,31 @@ from app.services.auth import (
 )
 
 COOKIE_NAME = "dbmon_session"
+
+
+def client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else ""
+
+
+def refuse(
+    db: Session, request: Request, status: int, detail: str, username: str = ""
+) -> JSONResponse:
+    """Record a refused request, then return its error."""
+    record_audit(
+        db,
+        action="refused",
+        entity_type="session",
+        entity_name=request.url.path,
+        field_name="request",
+        new_value=detail,
+        actor=AuditActor(username=username, client_ip=client_ip(request)),
+    )
+    return JSONResponse(status_code=status, content={"detail": detail})
+
+
 PUBLIC_PATHS = frozenset(
     {
         "/api/health",
@@ -67,9 +93,7 @@ def add_security_headers(response: Response, *, https: bool) -> Response:
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Attach the security headers to every response."""
 
-    async def dispatch(
-        self, request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
         return add_security_headers(response, https=is_https(request))
 
@@ -77,37 +101,54 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 class AuthGuardMiddleware(BaseHTTPMiddleware):
     """Require a live session and a CSRF token on state-changing calls."""
 
-    async def dispatch(
-        self, request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
         if not path.startswith("/api") or path in PUBLIC_PATHS:
             return await call_next(request)
 
         token = request.cookies.get(COOKIE_NAME, "")
         if not token:
-            return JSONResponse(status_code=401, content={"detail": "Login required."})
+            with Session(request.app.state.engine) as db:
+                return refuse(db, request, 401, "Login required.")
 
         with Session(request.app.state.engine) as db:
             row = find_session(db, token)
             if row is None or not session_is_live(row):
-                return JSONResponse(status_code=401, content={"detail": "Login required."})
+                return refuse(db, request, 401, "Login required.")
             admin = db.get(AdminUser, row.admin_id)
             if admin is None:
-                return JSONResponse(status_code=401, content={"detail": "Login required."})
+                return refuse(db, request, 401, "Login required.")
             if request.method not in SAFE_METHODS:
                 provided = request.headers.get("x-csrf-token")
                 if not csrf_matches(row.csrf_token, provided):
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": "CSRF token is missing or wrong."},
+                    return refuse(
+                        db, request, 403, "CSRF token is missing or wrong.", admin.username
                     )
             touch_session(db, row)
             admin_name = admin.username
+            admin_id = admin.id
             csrf_token = row.csrf_token
         request.state.admin = admin_name
+        request.state.admin_id = admin_id
+        request.state.client_ip = client_ip(request)
         request.state.csrf_token = csrf_token
-        return await call_next(request)
+        response = await call_next(request)
+        if request.method not in SAFE_METHODS and response.status_code >= 400:
+            with Session(request.app.state.engine) as db:
+                record_audit(
+                    db,
+                    action="refused",
+                    entity_type="session",
+                    entity_name=path,
+                    field_name="request",
+                    new_value=f"HTTP {response.status_code}",
+                    actor=AuditActor(
+                        user_id=request.state.admin_id,
+                        username=request.state.admin,
+                        client_ip=request.state.client_ip,
+                    ),
+                )
+        return response
 
 
 __all__ = [
@@ -116,5 +157,6 @@ __all__ = [
     "AuthGuardMiddleware",
     "SecurityHeadersMiddleware",
     "add_security_headers",
+    "client_ip",
     "is_https",
 ]

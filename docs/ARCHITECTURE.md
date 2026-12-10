@@ -264,7 +264,7 @@ stays in `docs/decisions/0002-ldap-instead-of-local-users.md`.
 
 ## Secrets
 
-`DBMON_SECRET_KEY` is a Fernet key from the environment. Credentials are
+`DBMON_FIELD_KEY` is a Fernet key from the environment. Credentials are
 encrypted before storage in the `secrets` table. The `servers` table stores
 only `credential_ref`. Keys and clear-text passwords never appear in the
 repository, logs or API responses.

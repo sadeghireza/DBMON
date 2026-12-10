@@ -60,10 +60,20 @@ pip install -e ".[dev]"
 cp .env.example .env
 ```
 
-Generate a key and put it in `.env` as `DBMON_SECRET_KEY`:
+Generate a field key and put it in `.env` as `DBMON_FIELD_KEY`. Keep the env
+file at mode `0600`; the key must not live in the database:
 
 ```bash
 python -c "from app.services.secrets import SecretCipher; print(SecretCipher.generate_key())"
+```
+
+Every stored database password, destination secret, SMTP password, webhook
+secret, Telegram token and TOTP secret is encrypted with this key. The panel
+never shows the clear value. To rotate the key, set `DBMON_FIELD_KEY_OLD` to
+the current key and `DBMON_FIELD_KEY` to the new one, then run:
+
+```bash
+dbmon secrets rotate
 ```
 
 Point `DBMON_PG_DUMP_PATH_<version>` at the matching client binary, for

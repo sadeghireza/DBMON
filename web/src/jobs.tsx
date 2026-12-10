@@ -25,6 +25,7 @@ import {
   type RetentionPreview,
   type Server,
 } from "./api";
+import { AuditHistory } from "./audit";
 import { formatBytes, formatTime } from "./format";
 import { StatusChip } from "./ui";
 
@@ -937,6 +938,7 @@ export function JobsTab() {
   const [notice, setNotice] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<number | null>(null);
   const [previewFor, setPreviewFor] = useState<Job | null>(null);
+  const [historyFor, setHistoryFor] = useState<Job | null>(null);
 
   const load = () => {
     Promise.all([fetchJobs(), fetchServers(), fetchDestinations(), fetchAgents()])
@@ -1053,6 +1055,9 @@ export function JobsTab() {
                   <button className="ghost" onClick={() => setPreviewFor(row)}>
                     Cleanup preview
                   </button>
+                  <button className="ghost" onClick={() => setHistoryFor(row)}>
+                    History
+                  </button>
                   <button className="ghost" onClick={() => void duplicate(row)}>
                     Duplicate
                   </button>
@@ -1069,6 +1074,17 @@ export function JobsTab() {
         )}
       </section>
       {previewFor && <CleanupPreview row={previewFor} onClose={() => setPreviewFor(null)} />}
+      {historyFor && (
+        <div className="busy-overlay" role="dialog" aria-label="Job history" onClick={() => setHistoryFor(null)}>
+          <div className="busy-card preview-card" onClick={(event) => event.stopPropagation()}>
+            <h3>History · {historyFor.name}</h3>
+            <AuditHistory entityType="job" entityId={historyFor.id} />
+            <button className="ghost" onClick={() => setHistoryFor(null)}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
       {runningId !== null && (
         <div className="busy-overlay" role="alertdialog" aria-busy="true" aria-label="Starting a backup run">
           <div className="busy-card">

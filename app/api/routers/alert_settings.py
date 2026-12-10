@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlmodel import Session
 
-from app.api.deps import get_session
+from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error
+from app.config import Settings
 from app.models import TelegramSetting
 from app.schemas import TelegramRead, TelegramUpdate, TestResult
+from app.services.audit import actor_from_request, audit_changes, model_values
 from app.services.telegram import load_config, save_config, send_test_message
 
 router = APIRouter(prefix="/api/settings/telegram", tags=["settings"])
@@ -25,7 +27,9 @@ def read_telegram(session: Session = Depends(get_session)) -> TelegramRead:
 @router.put("", response_model=TelegramRead)
 def write_telegram(
     payload: TelegramUpdate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Save the bot token and chat id as one encrypted secret."""
     token = (payload.bot_token or "").strip()
@@ -37,12 +41,29 @@ def write_telegram(
         return field_error(400, "chat_id", "A chat id is required.")
     if token and not chat_id:
         return field_error(400, "chat_id", "A chat id is required with a new token.")
+    before = model_values(row, ("enabled",)) if row is not None else {}
     if token:
         row = save_config(session, token=token, chat_id=chat_id, enabled=payload.enabled)
     elif row is not None:
         row.enabled = payload.enabled
         session.add(row)
         session.commit()
+    after = model_values(row, ("enabled",)) if row is not None else {}
+    if token:
+        before.update({"bot_token": "set", "chat_id": "set"})
+        after.update({"bot_token": token, "chat_id": chat_id})
+    audit_changes(
+        session,
+        action="update",
+        entity_type="notification channel",
+        entity_id=1,
+        entity_name="telegram",
+        before=before,
+        after=after,
+        secret_fields={"bot_token", "chat_id"},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return TelegramRead(
         configured=load_config(session) is not None,
         enabled=bool(row and row.enabled),

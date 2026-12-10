@@ -24,7 +24,7 @@ from app.schemas import (
 )
 from app.services.agents import InvalidPairing, authenticate, pair_agent
 from app.services.alerts import notify_run_failure
-from app.services.audit import record_event
+from app.services.audit import AuditActor, record_audit, record_event
 from app.services.chains import chain_problem
 from app.services.retention import agent_cleanup_plan
 from app.services.secrets import SecretCipher, load_credential
@@ -56,12 +56,26 @@ def get_agent(
 
 
 @router.post("/pair", response_model=AgentPaired)
-def pair(payload: AgentPair, session: Session = Depends(get_session)):
+def pair(
+    payload: AgentPair,
+    request: Request,
+    session: Session = Depends(get_session),
+):
     """Exchange a one-time pairing token for an agent credential."""
     try:
         agent, credential = pair_agent(session, payload.token, payload.version)
     except InvalidPairing as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    record_audit(
+        session,
+        action="create",
+        entity_type="agent",
+        entity_id=agent.id,
+        entity_name=agent.name,
+        field_name="pairing",
+        new_value="paired",
+        actor=AuditActor(client_ip=request.client.host if request.client else ""),
+    )
     return AgentPaired(agent_id=agent.id or 0, name=agent.name, credential=credential)
 
 

@@ -6,15 +6,17 @@ whether a password is set.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
-from app.api.deps import get_session
+from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error
+from app.config import Settings
 from app.core.domain import DatabaseCredential
 from app.core.errors import DbmonError
 from app.models import BackupJob, Server
 from app.schemas import ServerCreate, ServerRead, ServerUpdate
+from app.services.audit import actor_from_request, audit_changes, model_values, record_audit
 from app.services.secrets import (
     SecretCipher,
     SecretKeyError,
@@ -23,6 +25,10 @@ from app.services.secrets import (
 )
 
 router = APIRouter(prefix="/api/servers", tags=["servers"])
+SERVER_FIELDS = (
+    "name", "engine", "version", "host", "port", "database", "username",
+    "tool_path", "sslmode", "is_scratch", "enabled",
+)
 
 
 def to_read(row: Server) -> ServerRead:
@@ -67,7 +73,9 @@ def list_servers(session: Session = Depends(get_session)) -> list[ServerRead]:
 @router.post("", response_model=ServerRead, status_code=201)
 def create_server(
     payload: ServerCreate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Add a server and encrypt its password once."""
     name = payload.name.strip()
@@ -100,6 +108,30 @@ def create_server(
     session.add(row)
     session.commit()
     session.refresh(row)
+    after = model_values(row, SERVER_FIELDS)
+    after["password"] = payload.password
+    audit_changes(
+        session,
+        action="create",
+        entity_type="server",
+        entity_id=row.id,
+        entity_name=row.name,
+        after=after,
+        secret_fields={"password"},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
+    record_audit(
+        session,
+        action="create",
+        entity_type="credential",
+        entity_id=row.id,
+        entity_name=f"server:{row.name}",
+        field_name="password",
+        new_value="••••",
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return to_read(row)
 
 
@@ -107,12 +139,15 @@ def create_server(
 def update_server(
     server_id: int,
     payload: ServerUpdate,
+    request: Request,
     session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
 ):
     """Edit a server. An empty password keeps the stored one."""
     row = session.get(Server, server_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Server not found.")
+    before = model_values(row, SERVER_FIELDS)
     name = payload.name.strip()
     if _name_taken(session, name, exclude_id=server_id):
         return field_error(409, "name", "A server with this name already exists.")
@@ -148,11 +183,44 @@ def update_server(
     session.add(row)
     session.commit()
     session.refresh(row)
+    after = model_values(row, SERVER_FIELDS)
+    if payload.password:
+        after["password"] = payload.password
+    audit_changes(
+        session,
+        action="update",
+        entity_type="server",
+        entity_id=row.id,
+        entity_name=row.name,
+        before=before,
+        after=after,
+        secret_fields={"password"},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
+    if payload.password:
+        record_audit(
+            session,
+            action="update",
+            entity_type="credential",
+            entity_id=row.id,
+            entity_name=f"server:{row.name}",
+            field_name="password",
+            old_value="••••",
+            new_value="••••",
+            actor=actor_from_request(request),
+            timezone=settings.local_timezone,
+        )
     return to_read(row)
 
 
 @router.delete("/{server_id}", status_code=204)
-def delete_server(server_id: int, session: Session = Depends(get_session)):
+def delete_server(
+    server_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+):
     """Delete a server unless a backup job still uses it."""
     row = session.get(Server, server_id)
     if row is None:
@@ -164,6 +232,18 @@ def delete_server(server_id: int, session: Session = Depends(get_session)):
             "server",
             f"Backup job '{job.name}' uses this server. Move or delete the job first.",
         )
+    before = model_values(row, SERVER_FIELDS)
+    name = row.name
     session.delete(row)
     session.commit()
+    audit_changes(
+        session,
+        action="delete",
+        entity_type="server",
+        entity_id=server_id,
+        entity_name=name,
+        before=before,
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
     return None

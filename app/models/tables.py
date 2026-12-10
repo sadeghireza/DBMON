@@ -23,6 +23,7 @@ class Secret(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(index=True, unique=True)
     ciphertext: str
+    key_id: str = Field(default="legacy", index=True)
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -182,6 +183,7 @@ class AdminUser(SQLModel, table=True):
     username: str = Field(index=True, unique=True)
     password_hash: str
     totp_secret: str | None = Field(default=None)
+    totp_key_id: str | None = Field(default=None)
     totp_enabled: bool = Field(default=False)
     totp_last_step: int = Field(default=0)
     created_at: datetime = Field(default_factory=utcnow)
@@ -305,6 +307,27 @@ class JobSchedule(SQLModel, table=True):
     job_id: int = Field(foreign_key="backup_jobs.id", primary_key=True)
     last_due_at: datetime | None = None
     updated_at: datetime = Field(default_factory=utcnow)
+
+
+class AuditLog(SQLModel, table=True):
+    """Append-only field-level audit records for every admin write."""
+
+    __tablename__ = "audit_log"
+
+    id: int | None = Field(default=None, primary_key=True)
+    occurred_at: datetime = Field(default_factory=utcnow, index=True)
+    local_time: datetime = Field(default_factory=utcnow)
+    timezone: str = Field(default="UTC")
+    user_id: int | None = Field(default=None, index=True)
+    username: str = Field(default="", index=True)
+    client_ip: str = Field(default="")
+    action: str = Field(default="", index=True)
+    entity_type: str = Field(default="", index=True)
+    entity_id: int | None = Field(default=None, index=True)
+    entity_name: str = Field(default="", index=True)
+    field_name: str = Field(default="")
+    old_value: str | None = None
+    new_value: str | None = None
 
 
 class AuditEvent(SQLModel, table=True):
