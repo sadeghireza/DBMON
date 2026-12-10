@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from app.adapters.postgres_fingerprint import (
@@ -51,7 +52,28 @@ def test_row_count_is_exact_and_sample_stays_limited() -> None:
     for table in tables:
         quoted = quote_identifier(table)
         assert f"(SELECT count(*) FROM {quoted})" in sql
-        assert f"(SELECT t::text AS x FROM {quoted} t LIMIT {FINGERPRINT_SAMPLE_ROWS})" in sql
+        assert (
+            f"(SELECT t::text AS x FROM {quoted} t ORDER BY t::text "
+            f"LIMIT {FINGERPRINT_SAMPLE_ROWS})" in sql
+        )
+
+
+def sample_checksum(sql: str, rows: list[str]) -> str:
+    """Model the query: sort row text, keep 50, join in order, then md5."""
+    assert "ORDER BY t::text LIMIT" in sql
+    sample = sorted(rows)[:FINGERPRINT_SAMPLE_ROWS]
+    return hashlib.md5("|".join(sample).encode()).hexdigest()
+
+
+def test_sample_rows_are_ordered_before_the_limit() -> None:
+    sql = build_fingerprint_sql(["public.cf_payments"])
+    assert 'FROM "public"."cf_payments" t ORDER BY t::text LIMIT 50' in sql
+
+
+def test_same_rows_in_a_different_physical_order_hash_the_same() -> None:
+    sql = build_fingerprint_sql(["public.cf_payments"])
+    rows = [f"({index},'pay-{index}')" for index in range(60)]
+    assert sample_checksum(sql, rows) == sample_checksum(sql, list(reversed(rows)))
 
 
 def test_failure_log_contains_the_psql_reason(

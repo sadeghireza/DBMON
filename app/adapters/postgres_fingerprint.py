@@ -36,7 +36,8 @@ def build_fingerprint_sql(tables: list[str]) -> str:
             + quoted
             + ") || chr(31) || "
             + "(SELECT coalesce(md5(string_agg(x, '|' ORDER BY x)), '') "
-            + f"FROM (SELECT t::text AS x FROM {quoted} t LIMIT {FINGERPRINT_SAMPLE_ROWS}) s)"
+            + "FROM (SELECT t::text AS x FROM "
+            + f"{quoted} t ORDER BY t::text LIMIT {FINGERPRINT_SAMPLE_ROWS}) s)"
         )
     return " UNION ALL ".join(selects)
 
