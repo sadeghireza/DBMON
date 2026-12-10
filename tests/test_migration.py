@@ -18,7 +18,10 @@ def test_alembic_upgrade_creates_the_schema(tmp_path: Path, monkeypatch) -> None
     command.upgrade(config, "head")
     table_names = set(inspect(create_db_engine(f"sqlite:///{database}")).get_table_names())
     assert {
+        "admin_users",
         "alembic_version",
+        "auth_sessions",
+        "login_attempts",
         "audit_events",
         "backup_jobs",
         "backup_runs",

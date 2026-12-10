@@ -60,6 +60,30 @@ h3 {
   flex: 1;
 }
 
+.operator {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.login-page {
+  max-width: 420px;
+  padding-top: 3rem;
+}
+
+.login-head {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.login-card {
+  margin: 0;
+}
+
+.login-card form {
+  margin-top: 0.75rem;
+}
+
 .badge,
 .status {
   font-size: 0.75rem;
@@ -504,6 +528,14 @@ tr:last-child td {
 @media (max-width: 560px) {
   main {
     padding: 1.25rem 0.9rem 3rem;
+  }
+
+  .login-page {
+    padding-top: 1.5rem;
+  }
+
+  header .operator {
+    order: 3;
   }
 
   .grid {

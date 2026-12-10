@@ -18,6 +18,7 @@ from app.core.domain import (
 )
 from app.core.enums import Engine
 from app.core.errors import BackupTimeout
+from app.services.auth import create_admin
 from app.services.manifests import write_manifest
 
 
@@ -127,6 +128,30 @@ def sample_artifact(tmp_path: Path) -> BackupArtifact:
         database="appdb",
         created_at=datetime.now(UTC),
     )
+
+
+ADMIN_USERNAME = "operator"
+ADMIN_PASSWORD = "correct-horse-battery"
+
+
+def seed_admin(engine) -> None:
+    """Create the admin account for an API test."""
+    from sqlmodel import Session
+
+    with Session(engine) as session:
+        create_admin(session, ADMIN_USERNAME, ADMIN_PASSWORD)
+
+
+def login(client) -> str:
+    """Log in through the API and return the CSRF token."""
+    response = client.post(
+        "/api/auth/login",
+        json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+    )
+    assert response.status_code == 200, response.text
+    csrf = response.json()["csrf_token"]
+    client.headers["X-CSRF-Token"] = csrf
+    return csrf
 
 
 def write_test_manifest(

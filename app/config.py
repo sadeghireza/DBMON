@@ -48,10 +48,27 @@ class Settings(BaseSettings):
     s3_region: str = ""
     s3_access_key_id: SecretStr = SecretStr("")
     s3_secret_access_key: SecretStr = SecretStr("")
+    require_totp: bool = False
+    trusted_proxy: bool = False
+
+
+MIN_SECRET_KEY_LENGTH = 32
 
 
 def get_settings() -> Settings:
     return Settings()
+
+
+def check_secret_key(settings: Settings) -> str:
+    """Return the secret key, or raise a startup error when it is unusable."""
+    value = settings.secret_key.get_secret_value()
+    if not value:
+        raise RuntimeError("DBMON_SECRET_KEY is not set. The service will not start.")
+    if len(value) < MIN_SECRET_KEY_LENGTH:
+        raise RuntimeError(
+            f"DBMON_SECRET_KEY is too short. Use at least {MIN_SECRET_KEY_LENGTH} characters."
+        )
+    return value
 
 
 def tool_path_from_env(tool: str, version: str) -> str | None:

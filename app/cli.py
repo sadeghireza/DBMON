@@ -28,6 +28,13 @@ from app.core.errors import DbmonError
 from app.db import create_db_engine, create_tables
 from app.models import BackupJob, BackupRun, Server
 from app.services.audit import record_event
+from app.services.auth import (
+    AuthError,
+    create_admin,
+    find_admin,
+    first_admin,
+    totp_uri,
+)
 from app.services.backup import resolve_tool_version, run_backup
 from app.services.integrity import IntegrityReport, check_destination
 from app.services.notifier import NotifierRegistry, outcome_event
@@ -68,6 +75,17 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--workdir")
     run.add_argument("--log-dir")
     run.add_argument("--remote", help="Second destination, for example sftp://host/path")
+
+    admin = sub.add_parser("admin", help="Manage the single admin account")
+    admin_sub = admin.add_subparsers(dest="admin_command", required=True)
+    admin_create = admin_sub.add_parser("create", help="Create the admin account")
+    admin_create.add_argument("--username", required=True)
+    admin_create.add_argument("--password-stdin", action="store_true")
+    admin_create.add_argument("--database-url")
+    admin_totp = admin_sub.add_parser("totp", help="Enroll or disable a TOTP second factor")
+    admin_totp.add_argument("--username")
+    admin_totp.add_argument("--disable", action="store_true")
+    admin_totp.add_argument("--database-url")
 
     retention = sub.add_parser("retention", help="Apply or preview retention")
     retention_sub = retention.add_subparsers(dest="retention_command", required=True)
@@ -291,6 +309,69 @@ def integrity_check(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if report.ok else 1
 
 
+def _read_admin_password(password_stdin: bool) -> str:
+    """Read the admin password twice, or once from stdin."""
+    if password_stdin:
+        password = sys.stdin.readline().rstrip("\n")
+    else:
+        password = getpass.getpass("New admin password: ")
+        if not password:
+            raise ValueError("A password is required.")
+        repeated = getpass.getpass("Repeat the password: ")
+        if password != repeated:
+            raise ValueError("The two passwords do not match.")
+    if len(password) < 12:
+        raise ValueError("Use a password with at least 12 characters.")
+    return password
+
+
+def admin_create(args: argparse.Namespace, settings: Settings) -> int:
+    """Create the one admin account with an Argon2id password hash."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    password = _read_admin_password(args.password_stdin)
+    with Session(engine) as session:
+        admin = create_admin(session, args.username, password)
+    print(f"Created admin {admin.username}. Log in at /api/auth/login.")
+    return 0
+
+
+def admin_totp(args: argparse.Namespace, settings: Settings) -> int:
+    """Enroll a TOTP app, or turn the second factor off."""
+    import pyotp
+
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    with Session(engine) as session:
+        admin = find_admin(session, args.username) if args.username else first_admin(session)
+        if admin is None:
+            raise AuthError("No admin account exists. Run: dbmon admin create")
+        if args.disable:
+            admin.totp_enabled = False
+            admin.totp_secret = None
+            admin.totp_last_step = 0
+            session.add(admin)
+            session.commit()
+            print(f"TOTP disabled for {admin.username}.")
+            return 0
+        secret = pyotp.random_base32()
+        print("Add this to your authenticator app:")
+        print(f"  {totp_uri(secret, admin.username)}")
+        print(f"  secret: {secret}")
+        code = input("Enter the 6-digit code from the app: ").strip()
+        if not pyotp.TOTP(secret).verify(code, valid_window=1):
+            print("The code is not valid. Nothing was changed.", file=sys.stderr)
+            return 1
+        cipher = SecretCipher.from_environment()
+        admin.totp_secret = cipher.encrypt_text(secret)
+        admin.totp_enabled = True
+        admin.totp_last_step = int(datetime.now(UTC).timestamp()) // 30
+        session.add(admin)
+        session.commit()
+    print(f"TOTP enabled for {admin.username}.")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -300,13 +381,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             return add_server(args, settings)
         if args.command == "backup" and args.backup_command == "run":
             return run_backup_job(args, settings)
+        if args.command == "admin" and args.admin_command == "create":
+            return admin_create(args, settings)
+        if args.command == "admin" and args.admin_command == "totp":
+            return admin_totp(args, settings)
         if args.command == "retention" and args.retention_command == "apply":
             return apply_retention_job(args, settings)
         if args.command == "verify":
             return verify_run(args, settings)
         if args.command == "integrity":
             return integrity_check(args, settings)
-    except (DbmonError, SecretKeyError, ValueError) as exc:
+    except (DbmonError, AuthError, SecretKeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     return 2

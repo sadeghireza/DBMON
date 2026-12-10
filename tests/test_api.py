@@ -9,15 +9,18 @@ from app.api.app import create_app
 from app.config import Settings
 from app.db import create_db_engine
 from app.models import BackupJob, BackupRun, Server
+from app.services.secrets import SecretCipher
 from fastapi.testclient import TestClient
 from sqlmodel import Session
+
+from tests.conftest import login, seed_admin
 
 
 @pytest.fixture
 def client(tmp_path: Path):
     settings = Settings(
         database_url=f"sqlite:///{tmp_path / 'api.db'}",
-        secret_key="",
+        secret_key=SecretCipher.generate_key(),
         _env_file=None,
     )
     app = create_app(settings)
@@ -53,6 +56,8 @@ def client(tmp_path: Path):
                 )
             )
             session.commit()
+        seed_admin(engine)
+        login(test_client)
         yield test_client
 
 

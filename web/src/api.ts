@@ -88,12 +88,39 @@ export interface TestResult {
 
 export class ApiError extends Error {
   readonly fieldErrors: Record<string, string>;
+  readonly status: number;
 
-  constructor(message: string, fieldErrors: Record<string, string> = {}) {
+  constructor(message: string, fieldErrors: Record<string, string> = {}, status = 0) {
     super(message);
     this.name = "ApiError";
     this.fieldErrors = fieldErrors;
+    this.status = status;
   }
+}
+
+export const UNAUTHORIZED_EVENT = "dbmon:unauthorized";
+
+let csrfToken = "";
+
+export function setCsrfToken(token: string | null): void {
+  csrfToken = token ?? "";
+}
+
+export interface Session {
+  username: string;
+  csrf_token: string;
+  totp_enabled: boolean;
+}
+
+export interface LoginResult {
+  username?: string | null;
+  csrf_token?: string | null;
+  totp_enabled?: boolean;
+  totp_required?: boolean;
+}
+
+interface RequestOptions extends RequestInit {
+  skipAuthRedirect?: boolean;
 }
 
 function fieldErrorsFrom(body: unknown): Record<string, string> {
@@ -126,21 +153,30 @@ function fieldErrorsFrom(body: unknown): Record<string, string> {
   return {};
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
+async function request<T>(path: string, options?: RequestOptions): Promise<T> {
+  const { skipAuthRedirect, ...init } = options ?? {};
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...((init.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (csrfToken && init.method && init.method !== "GET") {
+    headers["X-CSRF-Token"] = csrfToken;
+  }
+  const response = await fetch(path, { ...init, headers });
+  if (response.status === 401 && !skipAuthRedirect) {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  }
   if (response.status === 204) {
     return undefined as T;
   }
   const text = await response.text();
   const body: unknown = text ? JSON.parse(text) : null;
   if (!response.ok) {
-    throw new ApiError(`${path} returned ${response.status}`, fieldErrorsFrom(body));
+    const detail =
+      body && typeof body === "object" && typeof (body as Record<string, unknown>).detail === "string"
+        ? String((body as Record<string, unknown>).detail)
+        : `${path} returned ${response.status}`;
+    throw new ApiError(detail, fieldErrorsFrom(body), response.status);
   }
   return body as T;
 }
@@ -148,6 +184,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const body = (value: unknown) => JSON.stringify(value);
 
 export const fetchHealth = () => request<Health>("/api/health");
+export const fetchSession = () => request<Session>("/api/auth/session", { skipAuthRedirect: true });
+export const login = (username: string, password: string, totpCode?: string) =>
+  request<LoginResult>("/api/auth/login", {
+    method: "POST",
+    body: body({ username, password, ...(totpCode ? { totp_code: totpCode } : {}) }),
+    skipAuthRedirect: true,
+  });
+export const logout = () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
 export const fetchRuns = () => request<Run[]>("/api/runs?limit=25");
 export const fetchServers = () => request<Server[]>("/api/servers");
 export const fetchDestinations = () => request<Destination[]>("/api/destinations");

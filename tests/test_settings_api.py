@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlmodel import Session
 
-from tests.conftest import write_test_manifest
+from tests.conftest import login, seed_admin, write_test_manifest
 from tests.test_remote_adapters import FakeSftp
 
 PASSWORD = "secret-password-value"
@@ -35,16 +35,19 @@ SECRET_KEY = "secret-key-value"
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("DBMON_SECRET_KEY", SecretCipher.generate_key())
+    key = SecretCipher.generate_key()
+    monkeypatch.setenv("DBMON_SECRET_KEY", key)
     settings = Settings(
         database_url=f"sqlite:///{tmp_path / 'settings.db'}",
-        secret_key="",
+        secret_key=key,
         min_artifact_bytes=1,
         _env_file=None,
     )
     app = create_app(settings)
     with TestClient(app) as test_client:
         test_client.tmp_path = tmp_path  # type: ignore[attr-defined]
+        seed_admin(create_db_engine(settings.database_url))
+        login(test_client)
         yield test_client
 
 

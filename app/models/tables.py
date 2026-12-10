@@ -134,6 +134,50 @@ class Destination(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class AdminUser(SQLModel, table=True):
+    """The single operator account. The password is an Argon2id hash."""
+
+    __tablename__ = "admin_users"
+
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(index=True, unique=True)
+    password_hash: str
+    totp_secret: str | None = Field(default=None)
+    totp_enabled: bool = Field(default=False)
+    totp_last_step: int = Field(default=0)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class AuthSession(SQLModel, table=True):
+    """One login session. The raw token is never stored."""
+
+    __tablename__ = "auth_sessions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    token_hash: str = Field(index=True, unique=True)
+    csrf_token: str
+    admin_id: int = Field(foreign_key="admin_users.id", index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    last_seen_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+    idle_expires_at: datetime
+    revoked_at: datetime | None = Field(default=None)
+    ip: str = Field(default="")
+    user_agent: str = Field(default="")
+
+
+class LoginAttempt(SQLModel, table=True):
+    """One login try, for the failure rate limit."""
+
+    __tablename__ = "login_attempts"
+
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(index=True)
+    ip: str = Field(default="", index=True)
+    success: bool = Field(default=False)
+    attempted_at: datetime = Field(default_factory=utcnow, index=True)
+
+
 class JobLock(SQLModel, table=True):
     """One row per running job. The primary key prevents a second run."""
 

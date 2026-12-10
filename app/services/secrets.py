@@ -48,6 +48,17 @@ class SecretCipher:
     def generate_key() -> str:
         return Fernet.generate_key().decode("ascii")
 
+    def encrypt_text(self, value: str) -> str:
+        """Encrypt one short text value, for example a TOTP secret."""
+        return self._fernet.encrypt(value.encode("utf-8")).decode("ascii")
+
+    def decrypt_text(self, token: str) -> str:
+        """Decrypt one short text value."""
+        try:
+            return self._fernet.decrypt(token.encode("ascii")).decode("utf-8")
+        except (InvalidToken, ValueError) as exc:
+            raise SecretKeyError("The stored value cannot be decrypted with this key.") from exc
+
     def encrypt_credential(self, credential: DatabaseCredential) -> str:
         payload = json.dumps(
             {"username": credential.username, "password": credential.password}

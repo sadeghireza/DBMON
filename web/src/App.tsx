@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { fetchHealth, type Health } from "./api";
+import {
+  UNAUTHORIZED_EVENT,
+  fetchHealth,
+  fetchSession,
+  logout,
+  setCsrfToken,
+  type Health,
+  type Session,
+} from "./api";
+import { LoginScreen } from "./auth";
 import { RunsPanel } from "./runs";
 import { DestinationsTab, ServersTab } from "./settings";
 
@@ -8,6 +17,7 @@ type SettingsTab = "servers" | "destinations";
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
+  const [session, setSession] = useState<Session | null | "loading">("loading");
   const [view, setView] = useState<View>("settings");
   const [tab, setTab] = useState<SettingsTab>("servers");
 
@@ -17,6 +27,56 @@ export default function App() {
       .catch(() => setHealth(null));
   }, []);
 
+  useEffect(() => {
+    fetchSession()
+      .then((current) => {
+        setCsrfToken(current.csrf_token);
+        setSession(current);
+      })
+      .catch(() => {
+        setCsrfToken(null);
+        setSession(null);
+      });
+  }, []);
+
+  useEffect(() => {
+    const handler = () => {
+      setCsrfToken(null);
+      setSession(null);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, handler);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handler);
+  }, []);
+
+  const lock = async () => {
+    try {
+      await logout();
+    } catch {
+      // The session may already be gone. The screen moves to login either way.
+    }
+    setCsrfToken(null);
+    setSession(null);
+  };
+
+  if (session === "loading") {
+    return (
+      <main>
+        <p className="empty">Checking session…</p>
+      </main>
+    );
+  }
+
+  if (session === null) {
+    return (
+      <LoginScreen
+        onLoggedIn={(current) => {
+          setSession(current);
+          setView("settings");
+        }}
+      />
+    );
+  }
+
   return (
     <main>
       <header>
@@ -25,6 +85,13 @@ export default function App() {
         <span className={health?.status === "ok" ? "badge ok" : "badge warn"}>
           {health ? `${health.status} · v${health.version}` : "offline"}
         </span>
+        <span className="operator">
+          {session.username}
+          {session.totp_enabled ? " · 2FA" : ""}
+        </span>
+        <button className="ghost" onClick={() => void lock()}>
+          Lock
+        </button>
       </header>
 
       <nav className="views" aria-label="Sections">

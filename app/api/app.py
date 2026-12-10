@@ -8,9 +8,11 @@ from fastapi import FastAPI
 from sqlalchemy.engine import Engine
 
 from app import __version__
-from app.api.routers import destinations, health, jobs, runs, servers
-from app.config import Settings, get_settings
+from app.api.routers import auth, destinations, health, jobs, runs, servers
+from app.api.security import AuthGuardMiddleware, SecurityHeadersMiddleware
+from app.config import Settings, check_secret_key, get_settings
 from app.db import create_db_engine, create_tables
+from app.services.secrets import SecretCipher
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
@@ -20,6 +22,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        key = check_secret_key(config)
+        SecretCipher(key)
         create_tables(db_engine)
         app.state.engine = db_engine
         yield
@@ -27,11 +31,14 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app = FastAPI(
         title="DBMON API",
         version=__version__,
-        description="Servers, storage destinations, backup jobs and runs.",
+        description="Single-admin API for servers, destinations, jobs and runs.",
         lifespan=lifespan,
     )
     app.state.settings = config
     app.state.engine = db_engine
+    app.add_middleware(AuthGuardMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.include_router(auth.router)
     app.include_router(health.router)
     app.include_router(servers.router)
     app.include_router(destinations.router)

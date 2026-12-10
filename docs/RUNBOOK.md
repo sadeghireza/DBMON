@@ -56,6 +56,50 @@ sudo systemctl enable --now dbmon-api dbmon-scheduler
 The API listens on `127.0.0.1:8000`. Put an authenticated proxy in front of
 it until the auth piece is available.
 
+## Create the admin, enroll 2FA, log in
+
+Do this once, after the install and before you open the panel.
+
+```bash
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon admin create --username admin
+```
+
+You are asked for the password twice. Use at least 12 characters. The
+password is stored as an Argon2id hash and is never shown again.
+
+Optional but recommended: enroll an authenticator app.
+
+```bash
+sudo -u dbmon /opt/dbmon/.venv/bin/dbmon admin totp
+```
+
+Add the printed `otpauth://` URI or the secret to the app, then type one
+6-digit code to confirm. To require it for every login, set
+`DBMON_REQUIRE_TOTP=true` in the environment file and restart the API. To turn
+it off: `dbmon admin totp --disable`.
+
+Log in at the panel, or with curl:
+
+```bash
+curl -i -c cookies.txt -X POST http://127.0.0.1:8000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"the-password"}'
+```
+
+With 2FA on, the first response says `totp_required`. Send the password and
+the code again in one request with `"totp_code":"123456"`.
+
+The response carries `csrf_token`. Send it as `X-CSRF-Token` on every
+`POST`, `PUT` and `DELETE`:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/servers \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: <token>" -d @server.json
+```
+
+Five failed logins in 15 minutes lock the login and return `429` with the
+wait time. The panel shows the same message. See `docs/SECURITY.md`.
+
 ## 2. Register a server
 
 ```bash

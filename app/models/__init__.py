@@ -1,12 +1,15 @@
 """Persistence models."""
 
 from app.models.tables import (
+    AdminUser,
     AuditEvent,
+    AuthSession,
     BackupJob,
     BackupRun,
     Destination,
     JobLock,
     JobSchedule,
+    LoginAttempt,
     RestoreRequest,
     Secret,
     Server,
@@ -14,7 +17,10 @@ from app.models.tables import (
 )
 
 __all__ = [
+    "AdminUser",
     "AuditEvent",
+    "AuthSession",
+    "LoginAttempt",
     "BackupJob",
     "BackupRun",
     "Destination",

@@ -12,8 +12,10 @@ license = { text = "MIT" }
 authors = [{ name = "DBMON contributors" }]
 dependencies = [
     "alembic>=1.13,<2",
+    "argon2-cffi>=23.1,<26",
     "boto3>=1.34,<2",
     "cryptography>=42,<47",
+    "pyotp>=2.9,<3",
     "paramiko>=3.4,<5",
     "fastapi>=0.115,<1",
     "pydantic-settings>=2.4,<3",

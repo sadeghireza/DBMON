@@ -248,17 +248,19 @@ through the API in piece 1; only the rules and the service exist.
 
 ## Authentication
 
-Piece 1 has no login. The API is expected to listen on localhost or behind an
-authenticated reverse proxy.
+This release has one local admin account, Argon2id hashed, created with
+`dbmon admin create`. Login sets an HttpOnly, SameSite=Lax session cookie
+(`Secure` over HTTPS). Sessions last 12 hours absolute and 60 minutes idle,
+and each has its own CSRF token that every state-changing request must send
+as `X-CSRF-Token`. An optional TOTP second factor can be enrolled with
+`dbmon admin totp` and forced with `DBMON_REQUIRE_TOTP=true`. Five failed
+logins per username and per IP in 15 minutes lock the login. Details are in
+`docs/SECURITY.md`.
 
-The planned model:
+The API is expected to listen on localhost behind one TLS reverse proxy.
 
-- LDAP bind with a service account or the user's own bind.
-- An LDAP group filter maps groups to roles: `admin`, `operator`, `viewer`.
-- LDAPS is supported, including an internal CA supplied by the operator.
-- No self-registration and no local user table.
-- One optional break-glass local account. It is enabled by hand on the
-  server, its use is audited, and it is never created by the application.
+Not in this release: LDAP, roles and a second account. The planned LDAP model
+stays in `docs/decisions/0002-ldap-instead-of-local-users.md`.
 
 ## Secrets
 
