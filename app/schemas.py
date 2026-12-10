@@ -309,6 +309,69 @@ class AgentPaired(BaseModel):
     credential: str
 
 
+class DashboardKpis(BaseModel):
+    runs_today: int = 0
+    success_rate_7d: float | None = None
+    total_size_bytes: int = 0
+    last_failure_at: datetime | None = None
+    last_failure_job: str = ""
+
+
+class DashboardDayRuns(BaseModel):
+    date: str
+    succeeded: int = 0
+    failed: int = 0
+
+
+class DashboardDaySize(BaseModel):
+    date: str
+    size_bytes: int = 0
+
+
+class DashboardJob(BaseModel):
+    id: int
+    name: str
+    enabled: bool = True
+    agent_name: str = ""
+    schedule_cron: str = ""
+    timezone: str = "UTC"
+    last_status: str = ""
+    last_run_at: datetime | None = None
+    last_size_bytes: int | None = None
+    last_duration_seconds: int | None = None
+    next_run_at: datetime | None = None
+
+
+class DashboardServer(BaseModel):
+    id: int
+    name: str
+    engine: str
+    version: str
+    host: str
+    port: int
+    database: str
+    enabled: bool = True
+    jobs: list[DashboardJob] = Field(default_factory=list)
+
+
+class DashboardRecentRun(BaseModel):
+    id: int
+    job_name: str = ""
+    status: str
+    started_at: datetime
+    size_bytes: int | None = None
+    duration_seconds: int | None = None
+
+
+class DashboardRead(BaseModel):
+    generated_at: datetime
+    kpis: DashboardKpis
+    runs_series: list[DashboardDayRuns] = Field(default_factory=list)
+    size_series: list[DashboardDaySize] = Field(default_factory=list)
+    servers: list[DashboardServer] = Field(default_factory=list)
+    recent_runs: list[DashboardRecentRun] = Field(default_factory=list)
+
+
 class AgentJobRead(BaseModel):
     job_id: int
     name: str

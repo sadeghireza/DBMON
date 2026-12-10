@@ -19,6 +19,7 @@ from app.api.routers import (
     notifications,
     runs,
     servers,
+    stats,
 )
 from app.api.security import AuthGuardMiddleware, SecurityHeadersMiddleware
 from app.config import Settings, check_secret_key, get_settings
@@ -57,6 +58,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(runs.router)
     app.include_router(alert_settings.router)
     app.include_router(notifications.router)
+    app.include_router(stats.router)
     app.include_router(agents.router)
     app.include_router(agent_api.router)
     return app

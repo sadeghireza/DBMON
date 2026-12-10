@@ -9,6 +9,8 @@ import {
   type RunDetail,
   type RunHealth,
 } from "./api";
+import { formatBytes } from "./format";
+import { StatusChip } from "./ui";
 
 function stateClass(state: string): string {
   if (state === "ok") {
@@ -22,13 +24,6 @@ function stateClass(state: string): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function formatBytes(value: number | null): string {
-  if (!value) {
-    return "—";
-  }
-  return `${Math.round(value / 1024)} KiB`;
 }
 
 function Copies({
@@ -104,7 +99,7 @@ function RunDetailPanel({ run, error }: { run: RunDetail | null; error: string |
           <div>
             <p className="row-title">
               <strong>Run {run.id}</strong>
-              <span className={`status ${run.status}`}>{run.status}</span>
+              <StatusChip status={run.status} />
             </p>
             <DetailRow label="Job" value={run.job_name || String(run.job_id)} />
             <DetailRow label="Started" value={new Date(run.started_at).toLocaleString()} />
@@ -156,7 +151,13 @@ function RunDetailPanel({ run, error }: { run: RunDetail | null; error: string |
   );
 }
 
-export function RunsPanel() {
+export function RunsPanel({
+  initialRunId,
+  onRunOpened,
+}: {
+  initialRunId?: number | null;
+  onRunOpened?: () => void;
+} = {}) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [health, setHealth] = useState<Record<number, RunHealth>>({});
   const [errors, setErrors] = useState<Record<number, string>>({});
@@ -172,6 +173,20 @@ export function RunsPanel() {
       .then(setRuns)
       .catch((reason: unknown) => setError(messageOf(reason)));
   }, []);
+
+  useEffect(() => {
+    if (!initialRunId) {
+      return;
+    }
+    setDetailError(null);
+    fetchRun(initialRunId)
+      .then(setDetail)
+      .catch((failure: unknown) => {
+        setDetail(null);
+        setDetailError(messageOf(failure));
+      });
+    onRunOpened?.();
+  }, [initialRunId, onRunOpened]);
 
   const open = async (run: Run) => {
     setDetailError(null);
@@ -238,10 +253,12 @@ export function RunsPanel() {
         </p>
         {error && <p className="error">{error}</p>}
         {runs.length === 0 ? (
-          <p className="empty">No backup runs yet.</p>
+          <p className="empty">
+            No backup runs yet. Open Jobs and use Run now, or wait for a schedule.
+          </p>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="runs-table">
               <thead>
                 <tr>
                   <th>Run</th>
@@ -260,7 +277,7 @@ export function RunsPanel() {
                     <td className="mono">{run.id}</td>
                     <td>{run.job_name || run.job_id}</td>
                     <td>
-                      <span className={`status ${run.status}`}>{run.status}</span>
+                      <StatusChip status={run.status} />
                     </td>
                     <td>{new Date(run.started_at).toLocaleString()}</td>
                     <td>{formatBytes(run.size_bytes)}</td>

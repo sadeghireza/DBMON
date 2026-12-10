@@ -7,6 +7,7 @@ import {
   type Agent,
   type AgentCreated,
 } from "./api";
+import { StatusChip } from "./ui";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -79,7 +80,9 @@ export function AgentsTab() {
         {error && <p className="error">{error}</p>}
         {notice && <p className="notice">{notice}</p>}
         {agents.length === 0 ? (
-          <p className="empty">No agents yet.</p>
+          <p className="empty">
+            No agents yet. Create the first agent below, then pair it on the database server.
+          </p>
         ) : (
           <ul className="rows">
             {agents.map((agent) => (
@@ -87,10 +90,13 @@ export function AgentsTab() {
                 <div className="row-main">
                   <div className="row-title">
                     <strong>{agent.name}</strong>
-                    <span className={agent.revoked ? "pill warn" : "pill ok"}>
-                      {agent.revoked ? "revoked" : agent.paired ? "paired" : "waiting for pair"}
-                    </span>
-                    {agent.version && <span className="pill quiet">v{agent.version}</span>}
+                    <StatusChip
+                      status={agent.revoked ? "revoked" : agent.paired ? "paired" : "waiting"}
+                      label={
+                        agent.revoked ? "revoked" : agent.paired ? "paired" : "waiting for pair"
+                      }
+                    />
+                    {agent.version && <span className="tag mono">v{agent.version}</span>}
                   </div>
                   <p className="row-meta">
                     Last seen:{" "}

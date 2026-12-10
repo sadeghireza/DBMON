@@ -331,7 +331,9 @@ export function ServersTab() {
         {error && <p className="error">{error}</p>}
         {notice && <p className="notice">{notice}</p>}
         {servers.length === 0 ? (
-          <p className="empty">No servers yet. Add the first database to back up.</p>
+          <p className="empty">
+            No servers yet. Add the first database to back up with the button above.
+          </p>
         ) : (
           <ul className="rows">
             {servers.map((row) => (
@@ -758,7 +760,9 @@ export function DestinationsTab() {
           A job copies its artifact here after the local copy and manifest are healthy.
         </p>
         {jobs.length === 0 ? (
-          <p className="empty">No backup jobs yet.</p>
+          <p className="empty">
+            No backup jobs yet. Create a job first to choose a remote copy for it.
+          </p>
         ) : (
           <ul className="rows">
             {jobs.map((job) => (
@@ -786,7 +790,9 @@ export function DestinationsTab() {
           </p>
           {error && <p className="error">{error}</p>}
           {destinations.length === 0 ? (
-            <p className="empty">No destinations yet.</p>
+            <p className="empty">
+            No destinations yet. Add one above to keep a second copy.
+          </p>
           ) : (
             <ul className="rows">
               {destinations.map((row) => {

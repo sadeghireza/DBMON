@@ -95,6 +95,69 @@ export interface AgentCreated extends Agent {
   pairing_expires_at: string | null;
 }
 
+export interface DashboardKpis {
+  runs_today: number;
+  success_rate_7d: number | null;
+  total_size_bytes: number;
+  last_failure_at: string | null;
+  last_failure_job: string;
+}
+
+export interface DashboardDayRuns {
+  date: string;
+  succeeded: number;
+  failed: number;
+}
+
+export interface DashboardDaySize {
+  date: string;
+  size_bytes: number;
+}
+
+export interface DashboardJob {
+  id: number;
+  name: string;
+  enabled: boolean;
+  agent_name: string;
+  schedule_cron: string;
+  timezone: string;
+  last_status: string;
+  last_run_at: string | null;
+  last_size_bytes: number | null;
+  last_duration_seconds: number | null;
+  next_run_at: string | null;
+}
+
+export interface DashboardServer {
+  id: number;
+  name: string;
+  engine: string;
+  version: string;
+  host: string;
+  port: number;
+  database: string;
+  enabled: boolean;
+  jobs: DashboardJob[];
+}
+
+export interface DashboardRecentRun {
+  id: number;
+  job_name: string;
+  status: string;
+  started_at: string;
+  size_bytes: number | null;
+  duration_seconds: number | null;
+}
+
+export interface Dashboard {
+  generated_at: string;
+  kpis: DashboardKpis;
+  runs_series: DashboardDayRuns[];
+  size_series: DashboardDaySize[];
+  servers: DashboardServer[];
+  recent_runs: DashboardRecentRun[];
+}
+
 export interface SchedulePreview {
   next_runs: string[];
   timezone: string;
@@ -384,6 +447,7 @@ export const deleteDestination = (id: number) =>
 export const testDestination = (id: number) =>
   request<TestResult>(`/api/destinations/${id}/test`, { method: "POST" });
 
+export const fetchDashboard = () => request<Dashboard>("/api/stats/dashboard");
 export const fetchAgents = () => request<Agent[]>("/api/agents");
 export const createAgent = (name: string) =>
   request<AgentCreated>("/api/agents", { method: "POST", body: body({ name }) });

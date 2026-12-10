@@ -411,7 +411,9 @@ export function JobsTab() {
         {error && <p className="error">{error}</p>}
         {notice && <p className="notice">{notice}</p>}
         {jobs.length === 0 ? (
-          <p className="empty">No jobs yet.</p>
+          <p className="empty">
+            No jobs yet. Create the first job to schedule a backup.
+          </p>
         ) : (
           <ul className="rows">
             {jobs.map((row) => (
@@ -451,6 +453,20 @@ export function JobsTab() {
           </ul>
         )}
       </section>
+      {runningId !== null && (
+        <div
+          className="busy-overlay"
+          role="alertdialog"
+          aria-busy="true"
+          aria-label="Starting a backup run"
+        >
+          <div className="busy-card">
+            <span className="spinner" aria-hidden="true" />
+            <p>Starting a backup run…</p>
+            <p className="hint">Please wait. More clicks are blocked.</p>
+          </div>
+        </div>
+      )}
       {editor.mode !== "closed" && (
         <JobEditor
           key={editor.mode === "edit" ? editor.row.id : "new"}
