@@ -109,6 +109,33 @@ alembic upgrade head
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
+A fresh database seeds one `superadmin` from `DBMON_ADMIN_USER` and
+`DBMON_ADMIN_PASSWORD` on the first start. The password is hashed and is never
+logged. An existing `admin_users` row keeps its password hash and becomes the
+first `superadmin`, so the current login still works after the migration.
+
+Add more people with a role. The password is read twice from the terminal, or
+once from stdin:
+
+```bash
+dbmon users add --username maria --role operator
+dbmon users set-role --username maria --role admin
+dbmon users reset-password --username maria
+dbmon users disable-2fa --username maria
+dbmon users list
+```
+
+| Role | Can do |
+| --- | --- |
+| `viewer` | Read every page and the phone app. |
+| `operator` | Also run jobs, stop runs and acknowledge alerts. |
+| `admin` | Also create and edit servers, jobs, destinations and credentials; run, hold, restore-test and clean up. |
+| `superadmin` | Everything, plus user management and settings. |
+
+The last active super admin cannot be demoted, disabled or deleted. A user
+cannot delete themselves. A role or password change closes that user's other
+sessions at once.
+
 Register a server. The password is read from stdin and stored encrypted:
 
 ```bash
@@ -197,7 +224,8 @@ curl http://127.0.0.1:8000/api/runs
 ```
 
 Every API call except health, login and the agent pairing call needs a live
-session and a CSRF token. Keep the API on localhost and put one TLS reverse
+session and a CSRF token. Every protected route also has a role rule; a role
+that is too weak gets `403`. Keep the API on localhost and put one TLS reverse
 proxy in front. See [the security model](docs/SECURITY.md).
 
 ## Panel
@@ -210,6 +238,9 @@ npm run dev
 
 Vite proxies `/api` to `http://127.0.0.1:8000`. `npm run build` type-checks
 and builds the panel.
+
+The header shows your role. The panel hides an action your role cannot use;
+the server enforces the same rule. **Users** is visible to a super admin only.
 
 Settings live in the panel under **Settings**:
 

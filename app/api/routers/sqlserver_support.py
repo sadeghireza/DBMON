@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from app.adapters.sqlserver_compat import compatibility_rows
+from app.api.deps import enforce_route_permission
 
-router = APIRouter(prefix="/api/sqlserver", tags=["sqlserver"])
+router = APIRouter(
+    prefix="/api/sqlserver",
+    tags=["sqlserver"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 @router.get("/compatibility")

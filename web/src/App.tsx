@@ -16,8 +16,10 @@ import { DashboardView, ServerView } from "./dashboard";
 import { JobsTab } from "./jobs";
 import { OracleSupportView } from "./oracle";
 import { RunsPanel } from "./runs";
+import { can, roleLabel, RoleContext, type Ability } from "./roles";
 import { AlertsTab, DestinationsTab, ServersTab } from "./settings";
 import { Icon, type IconName } from "./ui";
+import { UsersTab } from "./users";
 
 type View =
   | "dashboard"
@@ -30,32 +32,37 @@ type View =
   | "oracle"
   | "agents"
   | "audit"
-  | "settings";
+  | "settings"
+  | "users";
 
-const NAV: { label: string; items: { view: View; label: string; icon: IconName }[] }[] = [
+const NAV: {
+  label: string;
+  items: { view: View; label: string; icon: IconName; ability?: Ability }[];
+}[] = [
   {
     label: "Monitor",
     items: [
-      { view: "dashboard", label: "Dashboard", icon: "dashboard" },
-      { view: "runs", label: "Runs", icon: "runs" },
-      { view: "artifacts", label: "Artifacts", icon: "storage" },
+      { view: "dashboard", label: "Dashboard", icon: "dashboard", ability: "read" },
+      { view: "runs", label: "Runs", icon: "runs", ability: "read" },
+      { view: "artifacts", label: "Artifacts", icon: "storage", ability: "read" },
     ],
   },
   {
     label: "Manage",
     items: [
-      { view: "jobs", label: "Jobs", icon: "jobs" },
-      { view: "servers", label: "Servers", icon: "servers" },
-      { view: "storage", label: "Storage", icon: "storage" },
-      { view: "oracle", label: "Database support", icon: "servers" },
-      { view: "agents", label: "Agents", icon: "agents" },
+      { view: "jobs", label: "Jobs", icon: "jobs", ability: "read" },
+      { view: "servers", label: "Servers", icon: "servers", ability: "read" },
+      { view: "storage", label: "Storage", icon: "storage", ability: "read" },
+      { view: "oracle", label: "Database support", icon: "servers", ability: "read" },
+      { view: "agents", label: "Agents", icon: "agents", ability: "read" },
     ],
   },
   {
     label: "System",
     items: [
-      { view: "audit", label: "Audit log", icon: "runs" },
-      { view: "settings", label: "Settings", icon: "settings" },
+      { view: "audit", label: "Audit log", icon: "runs", ability: "read" },
+      { view: "users", label: "Users", icon: "agents", ability: "users" },
+      { view: "settings", label: "Settings", icon: "settings", ability: "settings" },
     ],
   },
 ];
@@ -71,6 +78,7 @@ const TITLES: Record<View, { title: string; subtitle: string }> = {
   oracle: { title: "Database support", subtitle: "Version families, privileges and limits" },
   agents: { title: "Agents", subtitle: "Outbound backup runners" },
   audit: { title: "Audit log", subtitle: "Who changed what, field by field" },
+  users: { title: "Users", subtitle: "Accounts, roles and access" },
   settings: { title: "Settings", subtitle: "Alert channels" },
 };
 
@@ -144,8 +152,14 @@ export default function App() {
   }
 
   const title = TITLES[view];
+  const groups = NAV.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.ability || can(session.role, item.ability)),
+  })).filter((group) => group.items.length > 0);
+  const role = roleLabel(session.role);
 
   return (
+    <RoleContext.Provider value={{ role: session.role }}>
     <div className="app">
       <aside className="rail">
         <div className="rail__brand">
@@ -153,7 +167,7 @@ export default function App() {
           <span className="rail__name">DBMON</span>
         </div>
         <nav className="rail__nav" aria-label="Sections">
-          {NAV.map((group) => (
+          {groups.map((group) => (
             <div className="rail__group" key={group.label}>
               <span className="rail__label">{group.label}</span>
               {group.items.map((item) => (
@@ -179,7 +193,7 @@ export default function App() {
             </span>
           </span>
           <span className="rail__operator nav-label">
-            {session.username}
+            {session.username} · {role}
             {session.totp_enabled ? " · 2FA" : ""}
           </span>
           <button className="nav-item" onClick={() => void lock()} title="Lock session">
@@ -197,7 +211,9 @@ export default function App() {
           </div>
           <div className="topbar__meta">
             <span className="chip quiet mono">v{health?.version ?? "—"}</span>
-            <span className="operator mono">{session.username}</span>
+            <span className="operator mono">
+              {session.username} · {role}
+            </span>
           </div>
         </header>
         <div className="content">
@@ -224,9 +240,11 @@ export default function App() {
           {view === "oracle" && <OracleSupportView />}
           {view === "agents" && <AgentsTab />}
           {view === "audit" && <AuditView />}
+          {view === "users" && <UsersTab />}
           {view === "settings" && <AlertsTab />}
         </div>
       </main>
     </div>
+    </RoleContext.Provider>
   );
 }

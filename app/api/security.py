@@ -15,7 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.models import AdminUser
+from app.models import User
 from app.services.audit import AuditActor, record_audit
 from app.services.auth import (
     csrf_matches,
@@ -222,29 +222,34 @@ class AuthGuardMiddleware(BaseHTTPMiddleware):
             row = find_session(db, token)
             if row is None or not session_is_live(row):
                 return refuse(db, request, 401, "Login required.")
-            admin = db.get(AdminUser, row.admin_id)
-            if admin is None:
+            user = db.get(User, row.admin_id)
+            if user is None or not user.active:
                 return refuse(db, request, 401, "Login required.")
             if row.mobile:
                 if request.method not in SAFE_METHODS:
                     if path not in MOBILE_WRITE_ALLOWED:
-                        return refuse(db, request, 403, READ_ONLY_DETAIL, admin.username)
+                        return refuse(db, request, 403, READ_ONLY_DETAIL, user.username)
                 elif path not in MOBILE_READ_PATHS and not path.startswith(
                     MOBILE_READ_PREFIXES
                 ):
-                    return refuse(db, request, 403, READ_ONLY_DETAIL, admin.username)
+                    return refuse(db, request, 403, READ_ONLY_DETAIL, user.username)
             if request.method not in SAFE_METHODS:
                 provided = request.headers.get("x-csrf-token")
                 if not csrf_matches(row.csrf_token, provided):
                     return refuse(
-                        db, request, 403, "CSRF token is missing or wrong.", admin.username
+                        db, request, 403, "CSRF token is missing or wrong.", user.username
                     )
             touch_session(db, row)
-            admin_name = admin.username
-            admin_id = admin.id
+            user_name = user.username
+            user_id = user.id
+            user_role = user.role
             csrf_token = row.csrf_token
-        request.state.admin = admin_name
-        request.state.admin_id = admin_id
+            session_id = row.id
+        request.state.admin = user_name
+        request.state.admin_id = user_id
+        request.state.user_id = user_id
+        request.state.user_role = user_role
+        request.state.session_id = session_id
         request.state.client_ip = client_ip(request)
         request.state.csrf_token = csrf_token
         response = await call_next(request)

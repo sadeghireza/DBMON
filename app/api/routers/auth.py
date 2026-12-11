@@ -8,13 +8,18 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session
 
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import (
+    current_user,
+    enforce_route_permission,
+    get_app_settings,
+    get_session,
+)
 from app.api.security import COOKIE_NAME, is_https
 from app.api.security import client_ip as security_client_ip
 from app.config import Settings
-from app.models import AdminUser
+from app.models import User
 from app.services.audit import AuditActor, record_audit
 from app.services.auth import (
     SESSION_HOURS,
@@ -29,7 +34,11 @@ from app.services.auth import (
 )
 
 logger = logging.getLogger("dbmon.auth")
-router = APIRouter(prefix="/api/auth", tags=["auth"])
+router = APIRouter(
+    prefix="/api/auth",
+    tags=["auth"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 class LoginRequest(BaseModel):
@@ -44,12 +53,14 @@ class LoginResponse(BaseModel):
     csrf_token: str | None = None
     totp_enabled: bool = False
     totp_required: bool = False
+    role: str | None = None
 
 
 class SessionResponse(BaseModel):
     username: str
     csrf_token: str
     totp_enabled: bool
+    role: str
 
 
 def client_ip(request: Request) -> str:
@@ -123,6 +134,21 @@ def login(
         logger.warning("login failed user=%s ip=%s", username, ip)
         return error(401, "Invalid username or password.")
 
+    if not admin.active:
+        record_attempt(session, username=username, ip=ip, success=False)
+        record_audit(
+            session,
+            action="failed-login",
+            entity_type="user",
+            entity_id=admin.id,
+            entity_name=username,
+            field_name="login",
+            new_value="disabled account",
+            actor=AuditActor(username=username, client_ip=ip),
+        )
+        logger.warning("login refused user=%s ip=%s reason=disabled", username, ip)
+        return error(401, "Invalid username or password.")
+
     if settings.require_totp and not admin.totp_enabled:
         logger.warning("login refused user=%s ip=%s reason=totp_not_enrolled", username, ip)
         return error(403, "Two-factor login is required. Enroll with: dbmon admin totp")
@@ -178,17 +204,20 @@ def login(
         username=admin.username,
         csrf_token=row.csrf_token,
         totp_enabled=admin.totp_enabled,
+        role=admin.role,
     )
 
 
 @router.get("/session", response_model=SessionResponse)
-def current_session(request: Request, session: Session = Depends(get_session)):
-    """Return the session payload, including the CSRF token."""
-    admin = session.exec(select(AdminUser).where(AdminUser.username == request.state.admin)).first()
+def current_session(
+    request: Request, user: User = Depends(current_user)
+) -> SessionResponse:
+    """Return the session payload, including the role and the CSRF token."""
     return SessionResponse(
-        username=request.state.admin,
+        username=user.username,
         csrf_token=request.state.csrf_token,
-        totp_enabled=bool(admin and admin.totp_enabled),
+        totp_enabled=user.totp_enabled,
+        role=user.role,
     )
 
 
@@ -213,7 +242,7 @@ def logout(
             old_value="live",
             new_value="revoked",
             actor=AuditActor(
-                user_id=getattr(request.state, "admin_id", None),
+                user_id=getattr(request.state, "user_id", None),
                 username=getattr(request.state, "admin", ""),
                 client_ip=client_ip(request),
             ),

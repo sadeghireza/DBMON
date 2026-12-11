@@ -17,7 +17,7 @@ from app.adapters.mongo_location import normalize_folder as normalize_mongo_fold
 from app.adapters.mysql_location import normalize_folder as normalize_mysql_folder
 from app.adapters.sqlserver_location import normalize_folder
 from app.adapters.storage.factory import build_storage
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import enforce_route_permission, get_app_settings, get_session
 from app.api.validation import field_error, field_errors
 from app.config import Settings
 from app.core.enums import Engine
@@ -51,7 +51,11 @@ from app.services.retention import apply_retention
 from app.services.runtime import build_adapter
 from app.services.secrets import SecretCipher, load_credential
 
-router = APIRouter(prefix="/api/jobs", tags=["jobs"])
+router = APIRouter(
+    prefix="/api/jobs",
+    tags=["jobs"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 JOB_FIELDS = (
     "name", "server_id", "agent_id", "backup_kind", "parent_job_id",
     "schema_only", "dump_format", "parallel_jobs", "schedule_cron", "timezone",

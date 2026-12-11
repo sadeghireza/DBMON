@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import Engine
+from sqlmodel import Session
 
 from app import __version__
 from app.api.routers import (
@@ -31,6 +32,7 @@ from app.api.routers import (
     servers,
     sqlserver_support,
     stats,
+    users,
 )
 from app.api.security import (
     AuthGuardMiddleware,
@@ -41,6 +43,7 @@ from app.config import Settings, field_key, get_settings
 from app.db import create_db_engine, create_tables
 from app.services.push import push_config_from_settings, set_runtime_push
 from app.services.secrets import set_runtime_cipher
+from app.services.users import seed_superadmin
 
 WEB_ROOT = Path(__file__).resolve().parents[2] / "web"
 MOBILE_PUBLIC = WEB_ROOT / "public" / "m"
@@ -64,13 +67,19 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         set_runtime_cipher(key, key_id)
         set_runtime_push(push_config_from_settings(config))
         create_tables(db_engine)
+        with Session(db_engine) as db:
+            seed_superadmin(
+                db,
+                config.admin_user,
+                config.admin_password.get_secret_value(),
+            )
         app.state.engine = db_engine
         yield
 
     app = FastAPI(
         title="DBMON API",
         version=__version__,
-        description="Single-admin API for servers, destinations, jobs and runs.",
+        description="Role-based API for servers, destinations, jobs and runs.",
         lifespan=lifespan,
     )
     app.state.settings = config
@@ -79,6 +88,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.add_middleware(AuthGuardMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(auth.router)
+    app.include_router(users.router)
     app.include_router(health.router)
     app.include_router(servers.router)
     app.include_router(destinations.router)
@@ -122,6 +132,13 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     # panel HTML also carries the security headers. A reverse proxy that
     # already serves web/dist still wins, because it answers before the API.
     if PANEL_BUILD.is_dir():
+        # /app is an alias for the same build. A fresh install can point nginx
+        # at either path and still get the strict headers from this process.
+        app.mount(
+            "/app",
+            StaticFiles(directory=PANEL_BUILD, html=True, check_dir=False),
+            name="panel-app",
+        )
         app.mount("/", StaticFiles(directory=PANEL_BUILD, html=True, check_dir=False), name="panel")
     return app
 

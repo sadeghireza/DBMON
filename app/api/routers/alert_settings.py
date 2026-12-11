@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from sqlmodel import Session
 
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import enforce_route_permission, get_app_settings, get_session
 from app.api.validation import field_error
 from app.config import Settings
 from app.models import TelegramSetting
@@ -13,7 +13,11 @@ from app.schemas import TelegramRead, TelegramUpdate, TestResult
 from app.services.audit import actor_from_request, audit_changes, model_values
 from app.services.telegram import load_config, save_config, send_test_message
 
-router = APIRouter(prefix="/api/settings/telegram", tags=["settings"])
+router = APIRouter(
+    prefix="/api/settings/telegram",
+    tags=["settings"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 @router.get("", response_model=TelegramRead)

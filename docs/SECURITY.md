@@ -1,9 +1,10 @@
 # DBMON security model
 
-DBMON is a small, single-operator tool. It has one admin account and no user
-list, no roles and no self-registration. This page states what is protected,
-what is not, how the stored secrets are encrypted and rotated, what is logged,
-and what the operator must do.
+DBMON is a small, self-hosted tool with local accounts and four roles:
+`viewer`, `operator`, `admin` and `superadmin`. It has no self-registration and
+no LDAP yet. This page states what is protected, what is not, how the stored
+secrets are encrypted and rotated, what is logged, and what the operator must
+do.
 
 ## Threat model in plain words
 
@@ -36,10 +37,51 @@ We do **not** plan for root on the DBMON host. Root can read the environment
 file and the database. That is outside the product boundary and is why the
 deployment checklist below matters.
 
-## The admin account and login
+## Users, roles and login
 
-- `dbmon admin create --username <name>` creates the only account and prompts
-  for the password twice. The password is stored as an Argon2id hash.
+### The role matrix
+
+A stronger role has every permission of the weaker role. The matrix lives in
+one module, `app/core/roles.py`, and every protected route is checked against
+it on each request.
+
+| Role | Read | Run jobs, stop runs, ack alerts | Servers, jobs, destinations, agents, hold, restore test, cleanup | Settings | Users |
+| --- | --- | --- | --- | --- | --- |
+| `viewer` | yes | no | no | no | no |
+| `operator` | yes | yes | no | no | no |
+| `admin` | yes | yes | yes | no | no |
+| `superadmin` | yes | yes | yes | yes | yes |
+
+- `GET` routes are viewer level. `validate`, `location/check` and
+  `retention-preview` are POST but read-only, so they are viewer level too.
+- A route that is missing from the matrix is refused with `403`. A test walks
+  every API route and fails if a protected route has no role rule, so a new
+  route cannot be public by accident.
+- The role is read from the `users` row on every request, not from the session
+  cookie. A role change takes effect on the next request.
+
+### Accounts
+
+- On the first start, when the `users` table is empty, the app seeds one
+  `superadmin` from `DBMON_ADMIN_USER` and `DBMON_ADMIN_PASSWORD`. The password
+  is hashed with Argon2id at seed time and is never logged. The same seed runs
+  in the `0016_users_roles` migration.
+- The migration renames `admin_users` to `users` and marks every existing row
+  `superadmin` and active. An existing account keeps its Argon2id hash, so the
+  current login keeps working.
+- `dbmon users add --username <name> --role <role>` creates an account. The
+  password is read twice at the terminal, or once with `--password-stdin`.
+- `dbmon users set-role`, `reset-password`, `disable-2fa` and `list` manage an
+  account in the same style as `dbmon admin totp`.
+- `dbmon admin create` still creates the first super admin on an empty table.
+- The last active super admin cannot be demoted, disabled or deleted. A user
+  cannot delete their own account. These checks run in the service layer, so
+  the API and the CLI both obey them.
+- A disabled account is refused at the session guard and by the role check. A
+  disable call revokes all of that user's sessions at once.
+- A role or password change revokes the target's sessions, except the session
+  that made the change. An admin can act on their own role without losing the
+  current request.
 - The password is never returned by an API call and never written to a log.
 - An unknown user name and a wrong password take the same path and return the
   same message. The unknown name is still checked against a dummy Argon2id
@@ -53,8 +95,10 @@ deployment checklist below matters.
 - `POST /api/auth/logout` revokes the stored session on the server, so a
   copied cookie stops working.
 - Every `/api` route except `/api/auth/login`, `/api/health` and the agent
-  pairing call requires a live session. A missing or expired session gets
-  `401`.
+  calls requires a live session. A missing, expired, revoked or disabled
+  session gets `401`.
+- The session row carries the user id, not the role. The CSRF token and the
+  12 hour / 60 minute limits are unchanged.
 
 ### Two-factor login
 
@@ -66,9 +110,9 @@ deployment checklist below matters.
 - Set `DBMON_REQUIRE_TOTP=true` to refuse a password-only login for an admin
   that has not enrolled. Enrol first, then set the flag and restart the API.
 - DBMON has **no backup codes**. Recovery is the host command
-  `dbmon admin totp --disable`, run by someone who can read the environment
-  file. That is deliberate: a printed recovery code is one more secret to
-  protect.
+  `dbmon users disable-2fa --username <name>` (or `dbmon admin totp --disable`
+  for the first account), run by someone who can read the environment file.
+  That is deliberate: a printed recovery code is one more secret to protect.
 
 ### Login rate limit
 
@@ -92,9 +136,10 @@ deployment checklist below matters.
 
 ### The phone app
 
-- A session that starts from the phone app is read-only. It may read `/m/api`
-  and may write only its own push subscription or logout. Every other write
-  gets `403` and one refused row in the audit log.
+- A session that starts from the phone app is read-only, for every role. It
+  may read `/m/api` and may write only its own push subscription or logout.
+  Every other write gets `403` and one refused row in the audit log. A viewer
+  or operator can use the phone app; it never shows an edit control.
 - `POST /m/api/push/subscribe` and `unsubscribe` write an audit row.
 
 ## Secrets at rest
@@ -191,19 +236,26 @@ Every response, including `401` and `403`, carries:
 - `Strict-Transport-Security` when the request arrives over HTTPS, directly or
   with `X-Forwarded-Proto: https`.
 
-The panel and the phone app are served by the API when `web/dist` is present,
-so their HTML also carries these headers. A reverse proxy that serves
-`web/dist` itself must add the same headers; see the checklist below.
+The API serves the panel at `/`, `/app/` and the phone app at `/m/` when
+`web/dist` is present. Those static HTML pages carry the same CSP, HSTS and
+frame headers as the API, so a fresh install is safe with no extra proxy
+config. This closes the earlier gap where `/app/` and `/m/` had no CSP and
+nothing sent HSTS. A reverse proxy that serves `web/dist` itself bypasses the
+app and must add the same headers; prefer proxying `/app` and `/m` to the app.
+When TLS ends at the proxy, send `X-Forwarded-Proto: https` so the app adds
+HSTS.
 
 The production build writes no source maps. `web/dist` is not committed; build
 it with `npm run build` before you deploy.
 
 ## Audit coverage
 
-- Every change to a server, job, schedule, destination, credential, alert
-  setting, agent, push subscription, legal hold, restore test or cleanup writes
-  an audit row with the user, the time, the entity, the field, the old value
-  and the new value.
+- Every change to a user, role, active flag, password, 2FA state, server, job,
+  schedule, destination, credential, alert setting, agent, push subscription,
+  legal hold, restore test or cleanup writes an audit row with the user, the
+  time, the entity, the field, the old value and the new value.
+- A password change writes `••••` as both the old and the new value. The clear
+  password never reaches the audit table.
 - Secret fields store `••••` in the old and new value. A credential row records
   only that the password was set or changed.
 - Refused logins, refused requests and read-only-phone writes also write a
@@ -213,11 +265,9 @@ it with `npm run build` before you deploy.
 
 ## What is not protected
 
-- **No roles and no multi-user isolation.** There is one admin account and one
-  tenant. A viewer role or per-server membership does not exist in this
-  release, so there is no viewer test to write; the equivalent server-side
-  checks are "no session gets 401" and "a phone session gets 403 on every
-  write". Do not share one DBMON instance between teams.
+- **No per-server isolation.** Roles are global. An `admin` can manage every
+  server, job and destination in the instance. Use one DBMON instance per team
+  when the teams must not see each other's databases.
 - **No LDAP and no corporate single sign-on.** See
   `docs/decisions/0002-ldap-instead-of-local-users.md`.
 - **No TLS in the app.** Run it behind one reverse proxy that terminates TLS
@@ -242,10 +292,11 @@ it with `npm run build` before you deploy.
 2. Run the API and the scheduler as a dedicated service user, not root. Add
    `User=` and `Group=` to both systemd units and give that user read access to
    `/opt/dbmon` and the env file, plus write access to `/var/lib/dbmon`.
-3. Put one reverse proxy in front, enable HTTPS and HSTS, forward only `/api`,
-   `/m` and the panel, and set `DBMON_TRUSTED_PROXY=true` when the proxy
-   overwrites `X-Forwarded-For`. If the proxy serves `web/dist` itself, add the
-   response headers from the section above at the proxy.
+3. Put one reverse proxy in front and enable HTTPS. Forward `/api`, `/m`,
+   `/app` and `/` to the app, and set `DBMON_TRUSTED_PROXY=true` when the proxy
+   overwrites `X-Forwarded-For`. Send `X-Forwarded-Proto: https` from the proxy;
+   the app then sends HSTS and the strict CSP on the static HTML too. If the
+   proxy serves `web/dist` itself, add the response headers at the proxy.
 4. Do not serve a directory listing and do not expose port 8000 to an
    untrusted network. The API binds to `127.0.0.1` by default.
 5. Enrol TOTP, then set `DBMON_REQUIRE_TOTP=true` and restart the API.

@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import enforce_route_permission, get_app_settings, get_session
 from app.api.validation import field_error, field_errors, required_errors
 from app.config import Settings
 from app.core.errors import DbmonError
@@ -27,7 +27,11 @@ from app.services.destinations import (
     save_destination_secret,
 )
 
-router = APIRouter(prefix="/api/destinations", tags=["destinations"])
+router = APIRouter(
+    prefix="/api/destinations",
+    tags=["destinations"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 DESTINATION_FIELDS = (
     "name", "kind", "path", "host", "port", "username", "key_file",
     "host_key_fingerprint", "bucket", "endpoint_url", "region",

@@ -532,6 +532,7 @@ export interface Session {
   username: string;
   csrf_token: string;
   totp_enabled: boolean;
+  role: string;
 }
 
 export interface LoginResult {
@@ -539,6 +540,24 @@ export interface LoginResult {
   csrf_token?: string | null;
   totp_enabled?: boolean;
   totp_required?: boolean;
+  role?: string | null;
+}
+
+export interface UserAccount {
+  id: number;
+  username: string;
+  role: string;
+  active: boolean;
+  totp_enabled: boolean;
+  created_at: string;
+  updated_at: string | null;
+}
+
+export interface UserCreateInput {
+  username: string;
+  password: string;
+  role: string;
+  active: boolean;
 }
 
 interface RequestOptions extends RequestInit {
@@ -765,3 +784,20 @@ export const setJobRemote = (id: number, remoteDestinationId: number | null) =>
     method: "PUT",
     body: body({ remote_destination_id: remoteDestinationId }),
   });
+
+export const fetchUsers = () => request<UserAccount[]>("/api/users");
+export const createUser = (input: UserCreateInput) =>
+  request<UserAccount>("/api/users", { method: "POST", body: body(input) });
+export const updateUser = (
+  id: number,
+  input: { role?: string; active?: boolean },
+) => request<UserAccount>(`/api/users/${id}`, { method: "PATCH", body: body(input) });
+export const resetUserPassword = (id: number, password: string) =>
+  request<UserAccount>(`/api/users/${id}/password`, {
+    method: "POST",
+    body: body({ password }),
+  });
+export const disableUserTotp = (id: number) =>
+  request<UserAccount>(`/api/users/${id}/totp/disable`, { method: "POST" });
+export const deleteUser = (id: number) =>
+  request<void>(`/api/users/${id}`, { method: "DELETE" });

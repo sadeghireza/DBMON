@@ -20,6 +20,7 @@ from app.models.tables import (
     Server,
     SmsSetting,
     TelegramSetting,
+    User,
     WebhookSetting,
     utcnow,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "Server",
     "SmsSetting",
     "TelegramSetting",
+    "User",
     "WebhookSetting",
     "utcnow",
 ]

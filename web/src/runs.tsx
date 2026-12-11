@@ -11,6 +11,7 @@ import {
   type RunHealth,
 } from "./api";
 import { formatBytes } from "./format";
+import { useRole } from "./roles";
 import { StatusChip } from "./ui";
 
 function stateClass(state: string): string {
@@ -169,6 +170,7 @@ export function RunsPanel({
   initialRunId?: number | null;
   onRunOpened?: () => void;
 } = {}) {
+  const { can } = useRole();
   const [runs, setRuns] = useState<Run[]>([]);
   const [health, setHealth] = useState<Record<number, RunHealth>>({});
   const [errors, setErrors] = useState<Record<number, string>>({});
@@ -349,20 +351,24 @@ export function RunsPanel({
                       <button className="ghost" onClick={() => void check(run)}>
                         Check copies
                       </button>
-                      <button
-                        className="ghost"
-                        onClick={() => void toggleHold(run)}
-                        disabled={holdingId === run.id}
-                      >
-                        {run.held ? "Release hold" : "Hold"}
-                      </button>
-                      <button
-                        className="ghost"
-                        onClick={() => void restore(run)}
-                        disabled={restoringId === run.id}
-                      >
-                        {restoringId === run.id ? "Restoring…" : "Restore test"}
-                      </button>
+                      {can("manage") && (
+                        <>
+                          <button
+                            className="ghost"
+                            onClick={() => void toggleHold(run)}
+                            disabled={holdingId === run.id}
+                          >
+                            {run.held ? "Release hold" : "Hold"}
+                          </button>
+                          <button
+                            className="ghost"
+                            onClick={() => void restore(run)}
+                            disabled={restoringId === run.id}
+                          >
+                            {restoringId === run.id ? "Restoring…" : "Restore test"}
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}

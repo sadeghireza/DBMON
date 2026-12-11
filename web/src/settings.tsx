@@ -38,6 +38,7 @@ import {
   type TestResult,
   type WebhookStatus,
 } from "./api";
+import { useRole } from "./roles";
 
 type Editor<T> = { mode: "closed" } | { mode: "new" } | { mode: "edit"; row: T };
 
@@ -363,6 +364,7 @@ function ServerEditor({
 }
 
 export function ServersTab() {
+  const { can } = useRole();
   const [servers, setServers] = useState<Server[]>([]);
   const [editor, setEditor] = useState<Editor<Server>>({ mode: "closed" });
   const [error, setError] = useState<string | null>(null);
@@ -414,9 +416,11 @@ export function ServersTab() {
       <section className="panel">
         <div className="panel-head">
           <h3>Source servers</h3>
-          <button className="primary" onClick={() => setEditor({ mode: "new" })}>
-            Add server
-          </button>
+          {can("manage") && (
+            <button className="primary" onClick={() => setEditor({ mode: "new" })}>
+              Add server
+            </button>
+          )}
         </div>
         <p className="panel-hint">
           Each server is one database DBMON copies. Passwords are encrypted and never returned.
@@ -457,19 +461,23 @@ export function ServersTab() {
                   )}
                 </div>
                 <div className="row-actions">
-                  <button
-                    className="ghost"
-                    onClick={() => void runTest(row)}
-                    disabled={testing === row.id || !row.password_set}
-                  >
-                    {testing === row.id ? "Testing…" : "Test connection"}
-                  </button>
-                  <button className="ghost" onClick={() => setEditor({ mode: "edit", row })}>
-                    Edit
-                  </button>
-                  <button className="ghost danger" onClick={() => void remove(row)}>
-                    Delete
-                  </button>
+                  {can("manage") && (
+                    <>
+                      <button
+                        className="ghost"
+                        onClick={() => void runTest(row)}
+                        disabled={testing === row.id || !row.password_set}
+                      >
+                        {testing === row.id ? "Testing…" : "Test connection"}
+                      </button>
+                      <button className="ghost" onClick={() => setEditor({ mode: "edit", row })}>
+                        Edit
+                      </button>
+                      <button className="ghost danger" onClick={() => void remove(row)}>
+                        Delete
+                      </button>
+                    </>
+                  )}
                 </div>
               </li>
             ))}
@@ -794,6 +802,7 @@ function JobRemoteRow({
   destinations: Destination[];
   onSaved: () => void;
 }) {
+  const { can } = useRole();
   const [value, setValue] = useState(job.remote_destination_id ?? "");
   const [error, setError] = useState<string | null>(null);
 
@@ -818,20 +827,28 @@ function JobRemoteRow({
         {error && <p className="field-error">{error}</p>}
       </div>
       <div className="row-actions">
-        <select value={value} onChange={(event) => void save(event.target.value)}>
-          <option value="">No remote copy</option>
-          {destinations.map((destination) => (
-            <option key={destination.id} value={destination.id}>
-              {destination.name}
-            </option>
-          ))}
-        </select>
+        {can("manage") ? (
+          <select value={value} onChange={(event) => void save(event.target.value)}>
+            <option value="">No remote copy</option>
+            {destinations.map((destination) => (
+              <option key={destination.id} value={destination.id}>
+                {destination.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="row-sub">
+            {destinations.find((item) => item.id === job.remote_destination_id)?.name ??
+              "No remote copy"}
+          </span>
+        )}
       </div>
     </li>
   );
 }
 
 export function DestinationsTab() {
+  const { can } = useRole();
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [editor, setEditor] = useState<Editor<Destination>>({ mode: "closed" });
@@ -910,9 +927,11 @@ export function DestinationsTab() {
         <section className="panel">
           <div className="panel-head">
             <h3>Storage destinations</h3>
-            <button className="primary" onClick={() => setEditor({ mode: "new" })}>
-              Add destination
-            </button>
+            {can("manage") && (
+              <button className="primary" onClick={() => setEditor({ mode: "new" })}>
+                Add destination
+              </button>
+            )}
           </div>
           <p className="panel-hint">
             The second server, an S3 bucket or a local folder. Passwords and keys are encrypted.
@@ -958,19 +977,23 @@ export function DestinationsTab() {
                       )}
                     </div>
                     <div className="row-actions">
-                      <button
-                        className="ghost"
-                        onClick={() => void runTest(row)}
-                        disabled={testing === row.id}
-                      >
-                        {testing === row.id ? "Testing…" : "Test connection"}
-                      </button>
-                      <button className="ghost" onClick={() => setEditor({ mode: "edit", row })}>
-                        Edit
-                      </button>
-                      <button className="ghost danger" onClick={() => void remove(row)}>
-                        Delete
-                      </button>
+                      {can("manage") && (
+                        <>
+                          <button
+                            className="ghost"
+                            onClick={() => void runTest(row)}
+                            disabled={testing === row.id}
+                          >
+                            {testing === row.id ? "Testing…" : "Test connection"}
+                          </button>
+                          <button className="ghost" onClick={() => setEditor({ mode: "edit", row })}>
+                            Edit
+                          </button>
+                          <button className="ghost danger" onClick={() => void remove(row)}>
+                            Delete
+                          </button>
+                        </>
+                      )}
                     </div>
                   </li>
                 );

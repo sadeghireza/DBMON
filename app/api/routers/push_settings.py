@@ -6,11 +6,15 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlmodel import Session
 
-from app.api.deps import get_session
+from app.api.deps import enforce_route_permission, get_session
 from app.schemas import TestResult
 from app.services.push import active_subscriptions, get_runtime_push, send_test_push
 
-router = APIRouter(prefix="/api/settings/push", tags=["settings"])
+router = APIRouter(
+    prefix="/api/settings/push",
+    tags=["settings"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 class PushRead(BaseModel):

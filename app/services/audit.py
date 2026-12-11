@@ -43,7 +43,8 @@ def mask_audit_value(field_name: str, value: object) -> str | None:
 def actor_from_request(request) -> AuditActor:
     """Read the authenticated actor that the security middleware set."""
     return AuditActor(
-        user_id=getattr(request.state, "admin_id", None),
+        user_id=getattr(request.state, "user_id", None)
+        or getattr(request.state, "admin_id", None),
         username=getattr(request.state, "admin", ""),
         client_ip=getattr(request.state, "client_ip", ""),
     )

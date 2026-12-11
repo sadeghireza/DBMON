@@ -6,6 +6,7 @@ import { formatBytes, formatDuration, formatTime } from "../src/format";
 interface Session {
   username: string;
   totp_enabled: boolean;
+  role: string;
 }
 
 interface MobileRun {
@@ -132,6 +133,7 @@ function LoginScreen({ onSignedIn }: { onSignedIn: (session: Session) => void })
         csrf_token?: string | null;
         totp_enabled?: boolean;
         totp_required?: boolean;
+        role?: string | null;
       }>("/api/auth/login", {
         method: "POST",
         headers: { "X-DBMON-Client": "mobile" },
@@ -150,7 +152,11 @@ function LoginScreen({ onSignedIn }: { onSignedIn: (session: Session) => void })
         setError("The server did not start a session.");
         return;
       }
-      onSignedIn({ username: result.username, totp_enabled: Boolean(result.totp_enabled) });
+      onSignedIn({
+        username: result.username,
+        totp_enabled: Boolean(result.totp_enabled),
+        role: result.role ?? "viewer",
+      });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -246,10 +252,14 @@ export function MobileApp() {
 
   const loadSession = useCallback(async () => {
     try {
-      const current = await api<{ username: string; totp_enabled: boolean }>(
+      const current = await api<{ username: string; totp_enabled: boolean; role: string }>(
         "/api/auth/session",
       );
-      setSession({ username: current.username, totp_enabled: current.totp_enabled });
+      setSession({
+        username: current.username,
+        totp_enabled: current.totp_enabled,
+        role: current.role,
+      });
     } catch {
       setSession(null);
     } finally {
@@ -285,6 +295,7 @@ export function MobileApp() {
       <header className="m-top">
         <span className="m-mark">DBMON</span>
         <span className="m-top-name">{session.username}</span>
+        <span className="m-pill m-quiet">{session.role}</span>
         <button
           type="button"
           className="m-link"

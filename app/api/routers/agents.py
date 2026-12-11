@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import enforce_route_permission, get_app_settings, get_session
 from app.api.validation import field_error
 from app.config import Settings
 from app.models import Agent, BackupJob, BackupRun
@@ -19,7 +19,11 @@ from app.schemas import (
 from app.services.agents import certificate_ok, create_agent, normalize_fingerprint, revoke_agent
 from app.services.audit import actor_from_request, audit_changes, model_values, record_audit
 
-router = APIRouter(prefix="/api/agents", tags=["agents"])
+router = APIRouter(
+    prefix="/api/agents",
+    tags=["agents"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 def to_read(session: Session, agent: Agent) -> AgentRead:

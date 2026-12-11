@@ -18,7 +18,7 @@ def test_alembic_upgrade_creates_the_schema(tmp_path: Path, monkeypatch) -> None
     command.upgrade(config, "head")
     table_names = set(inspect(create_db_engine(f"sqlite:///{database}")).get_table_names())
     assert {
-        "admin_users",
+        "users",
         "alembic_version",
         "auth_sessions",
         "login_attempts",
@@ -32,3 +32,8 @@ def test_alembic_upgrade_creates_the_schema(tmp_path: Path, monkeypatch) -> None
         "secrets",
         "servers",
     } <= table_names
+    user_columns = {
+        column["name"]
+        for column in inspect(create_db_engine(f"sqlite:///{database}")).get_columns("users")
+    }
+    assert {"role", "active", "updated_at"} <= user_columns

@@ -8,14 +8,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import enforce_route_permission, get_app_settings, get_session
 from app.config import Settings
 from app.models import BackupJob, BackupRun, utcnow
 from app.schemas import ArtifactRead, HoldUpdate
 from app.services.audit import actor_from_request, record_audit
 from app.services.retention import local_storage_root
 
-router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
+router = APIRouter(
+    prefix="/api/artifacts",
+    tags=["artifacts"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 def _state(run: BackupRun) -> str:

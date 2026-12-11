@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlmodel import Session, select
 
 from app.adapters.storage.factory import build_storage
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import enforce_route_permission, get_app_settings, get_session
 from app.config import Settings
 from app.core.errors import DbmonError
 from app.models import BackupJob, BackupRun
@@ -25,7 +25,11 @@ from app.services.restore_test import run_restore_test
 from app.services.run_health import run_health
 from app.services.runtime import load_execution
 
-router = APIRouter(prefix="/api/runs", tags=["runs"])
+router = APIRouter(
+    prefix="/api/runs",
+    tags=["runs"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 @router.get("", response_model=list[RunRead])

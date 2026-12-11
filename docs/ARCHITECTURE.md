@@ -248,19 +248,26 @@ through the API in piece 1; only the rules and the service exist.
 
 ## Authentication
 
-This release has one local admin account, Argon2id hashed, created with
-`dbmon admin create`. Login sets an HttpOnly, SameSite=Lax session cookie
-(`Secure` over HTTPS). Sessions last 12 hours absolute and 60 minutes idle,
-and each has its own CSRF token that every state-changing request must send
-as `X-CSRF-Token`. An optional TOTP second factor can be enrolled with
+This release has local accounts with the roles `viewer`, `operator`, `admin`
+and `superadmin`, all Argon2id hashed. A fresh database seeds one super admin
+from `DBMON_ADMIN_USER` and `DBMON_ADMIN_PASSWORD`; `dbmon users add --role`
+adds the others. `app/core/roles.py` holds the permission matrix and every
+route is checked against it by one dependency. Login sets an HttpOnly,
+SameSite=Lax session cookie (`Secure` over HTTPS). Sessions last 12 hours
+absolute and 60 minutes idle, carry the user id and a CSRF token that every
+state-changing request must send as `X-CSRF-Token`. A role change applies on
+the next request. An optional TOTP second factor can be enrolled with
 `dbmon admin totp` and forced with `DBMON_REQUIRE_TOTP=true`. Five failed
 logins per username and per IP in 15 minutes lock the login. Details are in
 `docs/SECURITY.md`.
 
-The API is expected to listen on localhost behind one TLS reverse proxy.
+The API is expected to listen on localhost behind one TLS reverse proxy. The
+app serves `/`, `/app/` and `/m/` and sends the CSP and HSTS headers on the
+static HTML as well as the API.
 
-Not in this release: LDAP, roles and a second account. The planned LDAP model
-stays in `docs/decisions/0002-ldap-instead-of-local-users.md`.
+Not in this release: LDAP, per-server membership and a self-service password
+reset. The planned LDAP model stays in
+`docs/decisions/0002-ldap-instead-of-local-users.md`.
 
 ## Secrets
 

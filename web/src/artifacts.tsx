@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchArtifacts, setArtifactHold, type Artifact } from "./api";
+import { useRole } from "./roles";
 import { formatBytes, formatTime } from "./format";
 import { EmptyState, StatusChip } from "./ui";
 
@@ -8,6 +9,7 @@ function messageOf(error: unknown): string {
 }
 
 export function ArtifactsView() {
+  const { can } = useRole();
   const [rows, setRows] = useState<Artifact[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
@@ -82,6 +84,7 @@ export function ArtifactsView() {
                       ) : (
                         <span className="row-sub">no file</span>
                       )}
+                      {can("manage") && (
                       <button
                         className="ghost"
                         disabled={busy === row.run_id || row.state === "expired"}
@@ -89,6 +92,7 @@ export function ArtifactsView() {
                       >
                         {row.held ? "Release hold" : "Hold"}
                       </button>
+                      )}
                       {row.held && (
                         <span className="row-sub">
                           {row.held_by || "unknown"}

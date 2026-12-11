@@ -33,6 +33,7 @@ import {
 } from "./api";
 import { AuditHistory } from "./audit";
 import { formatBytes, formatTime } from "./format";
+import { useRole } from "./roles";
 import { StatusChip } from "./ui";
 
 type Editor<T> = { mode: "closed" } | { mode: "new" } | { mode: "edit"; row: T };
@@ -1190,6 +1191,7 @@ function CleanupPreview({
   row: Job;
   onClose: () => void;
 }) {
+  const { can } = useRole();
   const [data, setData] = useState<RetentionPreview | null>(null);
   const [cleanups, setCleanups] = useState<RetentionCleanup[]>([]);
   const [result, setResult] = useState<RetentionCleanupResult | null>(null);
@@ -1295,14 +1297,16 @@ function CleanupPreview({
               </p>
             )}
             <div className="row-actions">
-              <button
-                type="button"
-                className="primary"
-                disabled={busy || (data.files.length === 0 && data.agent_pending.length === 0)}
-                onClick={() => void apply()}
-              >
-                {busy ? "Applying…" : "Confirm cleanup"}
-              </button>
+              {can("manage") && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy || (data.files.length === 0 && data.agent_pending.length === 0)}
+                  onClick={() => void apply()}
+                >
+                  {busy ? "Applying…" : "Confirm cleanup"}
+                </button>
+              )}
               <button type="button" className="ghost" onClick={onClose}>
                 Close
               </button>
@@ -1349,6 +1353,7 @@ function CleanupPreview({
 }
 
 export function JobsTab() {
+  const { can } = useRole();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
   const [destinations, setDestinations] = useState<Destination[]>([]);
@@ -1420,13 +1425,15 @@ export function JobsTab() {
       <section className="panel">
         <div className="panel-head">
           <h3>Backup jobs</h3>
-          <button
-            className="primary"
-            onClick={() => setEditor({ mode: "new" })}
-            disabled={servers.length === 0}
-          >
-            Create job
-          </button>
+          {can("manage") && (
+            <button
+              className="primary"
+              onClick={() => setEditor({ mode: "new" })}
+              disabled={servers.length === 0}
+            >
+              Create job
+            </button>
+          )}
         </div>
         <p className="panel-hint">
           A job is one target, one backup kind and one retention policy. The chain rule keeps a
@@ -1465,29 +1472,35 @@ export function JobsTab() {
                   )}
                 </div>
                 <div className="row-actions">
-                  <button
-                    className="ghost"
-                    onClick={() => void run(row)}
-                    disabled={runningId === row.id || row.agent_id !== null || !row.runnable}
-                    title={row.chain_reason || (row.agent_id ? "This job runs on its agent." : "")}
-                  >
-                    {runningId === row.id ? "Running…" : "Run now"}
-                  </button>
+                  {can("run") && (
+                    <button
+                      className="ghost"
+                      onClick={() => void run(row)}
+                      disabled={runningId === row.id || row.agent_id !== null || !row.runnable}
+                      title={row.chain_reason || (row.agent_id ? "This job runs on its agent." : "")}
+                    >
+                      {runningId === row.id ? "Running…" : "Run now"}
+                    </button>
+                  )}
                   <button className="ghost" onClick={() => setPreviewFor(row)}>
                     Cleanup preview
                   </button>
                   <button className="ghost" onClick={() => setHistoryFor(row)}>
                     History
                   </button>
-                  <button className="ghost" onClick={() => void duplicate(row)}>
-                    Duplicate
-                  </button>
-                  <button className="ghost" onClick={() => setEditor({ mode: "edit", row })}>
-                    Edit
-                  </button>
-                  <button className="ghost danger" onClick={() => void remove(row)}>
-                    Delete
-                  </button>
+                  {can("manage") && (
+                    <>
+                      <button className="ghost" onClick={() => void duplicate(row)}>
+                        Duplicate
+                      </button>
+                      <button className="ghost" onClick={() => setEditor({ mode: "edit", row })}>
+                        Edit
+                      </button>
+                      <button className="ghost danger" onClick={() => void remove(row)}>
+                        Delete
+                      </button>
+                    </>
+                  )}
                 </div>
               </li>
             ))}

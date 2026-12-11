@@ -189,19 +189,26 @@ class Destination(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
-class AdminUser(SQLModel, table=True):
-    """The single operator account. The password is an Argon2id hash."""
+class User(SQLModel, table=True):
+    """One operator account with a role and an Argon2id password hash."""
 
-    __tablename__ = "admin_users"
+    __tablename__ = "users"
 
     id: int | None = Field(default=None, primary_key=True)
     username: str = Field(index=True, unique=True)
     password_hash: str
+    role: str = Field(default="viewer", index=True)
+    active: bool = Field(default=True, index=True)
     totp_secret: str | None = Field(default=None)
     totp_key_id: str | None = Field(default=None)
     totp_enabled: bool = Field(default=False)
     totp_last_step: int = Field(default=0)
     created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime | None = Field(default=None)
+
+
+# The old name still imports. It is the same class and the same ``users`` row.
+AdminUser = User
 
 
 class AuthSession(SQLModel, table=True):
@@ -212,7 +219,7 @@ class AuthSession(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     token_hash: str = Field(index=True, unique=True)
     csrf_token: str
-    admin_id: int = Field(foreign_key="admin_users.id", index=True)
+    admin_id: int = Field(foreign_key="users.id", index=True)
     created_at: datetime = Field(default_factory=utcnow)
     last_seen_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime
@@ -352,7 +359,7 @@ class PushSubscription(SQLModel, table=True):
     __tablename__ = "push_subscriptions"
 
     id: int | None = Field(default=None, primary_key=True)
-    user_id: int = Field(foreign_key="admin_users.id", index=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
     device: str = Field(default="")
     endpoint: str = Field(index=True, unique=True)
     p256dh: str

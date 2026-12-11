@@ -11,12 +11,16 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from app.api.deps import get_session
+from app.api.deps import enforce_route_permission, get_session
 from app.models import AuditLog
 from app.schemas import AuditOptions, AuditPage, AuditRead
 from app.services.audit import audit_filter
 
-router = APIRouter(prefix="/api/audit", tags=["audit"])
+router = APIRouter(
+    prefix="/api/audit",
+    tags=["audit"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 def _filters(

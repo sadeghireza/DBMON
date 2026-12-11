@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends
 from sqlmodel import Session, select
 
-from app.api.deps import get_session
+from app.api.deps import enforce_route_permission, get_session
 from app.core.schedule import InvalidCron, next_runs
 from app.models import Agent, BackupJob, BackupRun, Server
 from app.schemas import (
@@ -21,7 +21,11 @@ from app.schemas import (
     DashboardServer,
 )
 
-router = APIRouter(prefix="/api/stats", tags=["stats"])
+router = APIRouter(
+    prefix="/api/stats",
+    tags=["stats"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 SUCCESS = {"succeeded", "verified", "verified_remote"}
 FAILED = {"failed", "timed_out"}

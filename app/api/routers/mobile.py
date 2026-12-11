@@ -17,7 +17,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from app.api.deps import get_session
+from app.api.deps import enforce_route_permission, get_session
 from app.models import AlertDelivery, BackupJob, BackupRun, Destination, Server
 from app.services.alerts import TITLES
 from app.services.audit import actor_from_request, record_audit
@@ -28,7 +28,11 @@ from app.services.push import (
     unsubscribe,
 )
 
-router = APIRouter(prefix="/m/api", tags=["mobile"])
+router = APIRouter(
+    prefix="/m/api",
+    tags=["mobile"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 SUCCESS = {"succeeded", "verified", "verified_remote"}
 FAILED = {"failed", "timed_out"}

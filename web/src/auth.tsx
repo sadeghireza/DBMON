@@ -27,6 +27,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: Session) => 
         username: result.username,
         csrf_token: result.csrf_token,
         totp_enabled: Boolean(result.totp_enabled),
+        role: result.role ?? "viewer",
       });
     } catch (failure) {
       setError(

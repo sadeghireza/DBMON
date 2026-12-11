@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from sqlmodel import Session
 
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import enforce_route_permission, get_app_settings, get_session
 from app.api.validation import field_error, field_errors
 from app.config import Settings
 from app.models import EmailSetting, SmsSetting, WebhookSetting
@@ -40,7 +40,11 @@ from app.services.webhook_alert import (
 )
 from app.services.webhook_alert import send_test_webhook
 
-router = APIRouter(prefix="/api/settings", tags=["settings"])
+router = APIRouter(
+    prefix="/api/settings",
+    tags=["settings"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 EMAIL_FIELDS = ("host", "port", "username", "from_address", "to_address", "use_tls", "enabled")
 WEBHOOK_FIELDS = ("url", "enabled")
 SMS_FIELDS = ("provider", "account_id", "from_number", "enabled")

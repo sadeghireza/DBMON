@@ -19,7 +19,8 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from sqlmodel import Session, select
 
 from app.core.errors import DbmonError
-from app.models import AdminUser, AuthSession, LoginAttempt
+from app.core.roles import Role
+from app.models import AuthSession, LoginAttempt, User
 from app.services.secrets import SecretCipher, SecretKeyError
 
 SESSION_HOURS = 12
@@ -55,32 +56,45 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
-def create_admin(session: Session, username: str, password: str) -> AdminUser:
-    """Create the one admin account. It refuses a second account."""
-    existing = session.exec(select(AdminUser)).first()
+def create_admin(session: Session, username: str, password: str) -> User:
+    """Create the first super admin. It refuses a second account."""
+    existing = session.exec(select(User)).first()
     if existing is not None:
         raise AdminExists(f"An admin account already exists: {existing.username}")
-    row = AdminUser(username=username.strip(), password_hash=hash_password(password))
+    row = User(
+        username=username.strip(),
+        password_hash=hash_password(password),
+        role=Role.SUPERADMIN.value,
+        active=True,
+    )
     session.add(row)
     session.commit()
     session.refresh(row)
     return row
 
 
-def verify_login_password(admin: AdminUser | None, password: str) -> bool:
+def verify_login_password(user: User | None, password: str) -> bool:
     """Check a login password, also when the user name is unknown."""
-    if admin is None:
+    if user is None:
         verify_password(DUMMY_PASSWORD_HASH, password)
         return False
-    return verify_password(admin.password_hash, password)
+    return verify_password(user.password_hash, password)
 
 
-def find_admin(session: Session, username: str) -> AdminUser | None:
-    return session.exec(select(AdminUser).where(AdminUser.username == username)).first()
+def find_admin(session: Session, username: str) -> User | None:
+    """Find one user by name. The old name is kept for callers."""
+    return session.exec(select(User).where(User.username == username)).first()
 
 
-def first_admin(session: Session) -> AdminUser | None:
-    return session.exec(select(AdminUser)).first()
+def find_user(session: Session, username: str) -> User | None:
+    return find_admin(session, username)
+
+
+def first_admin(session: Session) -> User | None:
+    """Return the first super admin, for the CLI commands."""
+    return session.exec(
+        select(User).where(User.role == Role.SUPERADMIN.value).order_by(User.id)
+    ).first()
 
 
 def _token_hash(token: str) -> str:
@@ -89,7 +103,7 @@ def _token_hash(token: str) -> str:
 
 def create_session(
     session: Session,
-    admin: AdminUser,
+    admin: User,
     *,
     ip: str = "",
     user_agent: str = "",
@@ -146,18 +160,25 @@ def revoke_session(session: Session, row: AuthSession, now: datetime | None = No
     session.commit()
 
 
-def revoke_all_sessions(session: Session, admin_id: int) -> int:
+def revoke_all_sessions(
+    session: Session, admin_id: int, *, except_session_id: int | None = None
+) -> int:
+    """Revoke every live session of one user, except the named session."""
     rows = session.exec(
         select(AuthSession).where(
             AuthSession.admin_id == admin_id,
             AuthSession.revoked_at.is_(None),  # type: ignore[union-attr]
         )
     ).all()
+    revoked = 0
     for row in rows:
+        if except_session_id is not None and row.id == except_session_id:
+            continue
         row.revoked_at = datetime.now(UTC)
         session.add(row)
+        revoked += 1
     session.commit()
-    return len(rows)
+    return revoked
 
 
 def csrf_matches(expected: str, provided: str | None) -> bool:
@@ -261,7 +282,7 @@ def totp_uri(secret: str, username: str, issuer: str = "DBMON") -> str:
     return pyotp.TOTP(secret).provisioning_uri(name=username, issuer_name=issuer)
 
 
-def totp_secret_for(admin: AdminUser, cipher: SecretCipher | None = None) -> str | None:
+def totp_secret_for(admin: User, cipher: SecretCipher | None = None) -> str | None:
     """Decrypt the TOTP secret of an admin, or return None."""
     if not admin.totp_secret:
         return None
@@ -272,7 +293,7 @@ def totp_secret_for(admin: AdminUser, cipher: SecretCipher | None = None) -> str
 
 
 def verify_totp(
-    admin: AdminUser,
+    admin: User,
     code: str,
     now: datetime | None = None,
     cipher: SecretCipher | None = None,
@@ -310,6 +331,7 @@ __all__ = [
     "csrf_matches",
     "find_admin",
     "find_session",
+    "find_user",
     "first_admin",
     "hash_password",
     "record_attempt",

@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
 from app import __version__
+from app.api.deps import enforce_route_permission
 
-router = APIRouter(prefix="/api", tags=["health"])
+router = APIRouter(
+    prefix="/api",
+    tags=["health"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 
 
 @router.get("/health")

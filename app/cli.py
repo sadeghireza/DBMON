@@ -28,7 +28,7 @@ from app.core.errors import DbmonError
 from app.db import create_db_engine, create_tables
 from app.models import BackupJob, BackupRun, Server
 from app.services.alerts import notify_run_failure
-from app.services.audit import record_event
+from app.services.audit import AuditActor, record_event
 from app.services.auth import (
     AuthError,
     create_admin,
@@ -48,6 +48,14 @@ from app.services.secrets import (
     SecretKeyError,
     rotate_from_environment,
     save_credential,
+)
+from app.services.users import (
+    UserError,
+    create_user,
+    disable_totp,
+    list_users,
+    reset_password,
+    set_role,
 )
 from app.services.verify_runs import DestinationCheck, check_run, destinations_for
 
@@ -93,6 +101,35 @@ def build_parser() -> argparse.ArgumentParser:
     admin_totp.add_argument("--username")
     admin_totp.add_argument("--disable", action="store_true")
     admin_totp.add_argument("--database-url")
+
+    users = sub.add_parser("users", help="Manage users, roles and passwords")
+    users_sub = users.add_subparsers(dest="users_command", required=True)
+    users_add = users_sub.add_parser("add", help="Create a user")
+    users_add.add_argument("--username", required=True)
+    users_add.add_argument(
+        "--role",
+        required=True,
+        choices=["viewer", "operator", "admin", "superadmin"],
+    )
+    users_add.add_argument("--password-stdin", action="store_true")
+    users_add.add_argument("--database-url")
+    users_role = users_sub.add_parser("set-role", help="Change one user role")
+    users_role.add_argument("--username", required=True)
+    users_role.add_argument(
+        "--role",
+        required=True,
+        choices=["viewer", "operator", "admin", "superadmin"],
+    )
+    users_role.add_argument("--database-url")
+    users_password = users_sub.add_parser("reset-password", help="Set a new password")
+    users_password.add_argument("--username", required=True)
+    users_password.add_argument("--password-stdin", action="store_true")
+    users_password.add_argument("--database-url")
+    users_totp = users_sub.add_parser("disable-2fa", help="Turn off 2FA for one user")
+    users_totp.add_argument("--username", required=True)
+    users_totp.add_argument("--database-url")
+    users_list = users_sub.add_parser("list", help="List users and roles")
+    users_list.add_argument("--database-url")
 
     secrets_parser = sub.add_parser("secrets", help="Rotate encrypted secret values")
     secrets_sub = secrets_parser.add_subparsers(dest="secrets_command", required=True)
@@ -425,6 +462,92 @@ def admin_totp(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _cli_user(session: Session, username: str):
+    user = find_admin(session, username)
+    if user is None:
+        raise UserError(f"User '{username}' was not found.")
+    return user
+
+
+def users_add(args: argparse.Namespace, settings: Settings) -> int:
+    """Create one user with a role."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    password = _read_admin_password(args.password_stdin)
+    with Session(engine) as session:
+        user = create_user(
+            session,
+            username=args.username,
+            password=password,
+            role=args.role,
+            actor=AuditActor(username="cli"),
+        )
+    print(f"Created user {user.username} with role {user.role}.")
+    return 0
+
+
+def users_set_role(args: argparse.Namespace, settings: Settings) -> int:
+    """Change a role, with the last-superadmin check."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    with Session(engine) as session:
+        user = _cli_user(session, args.username)
+        user = set_role(
+            session,
+            user=user,
+            role=args.role,
+            actor=AuditActor(username="cli"),
+        )
+    print(f"User {user.username} now has role {user.role}.")
+    return 0
+
+
+def users_reset_password(args: argparse.Namespace, settings: Settings) -> int:
+    """Set a new password and revoke that user's sessions."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    password = _read_admin_password(args.password_stdin)
+    with Session(engine) as session:
+        user = _cli_user(session, args.username)
+        reset_password(
+            session,
+            user=user,
+            password=password,
+            actor=AuditActor(username="cli"),
+        )
+    print(f"Password reset for {user.username}. Their sessions were revoked.")
+    return 0
+
+
+def users_disable_2fa(args: argparse.Namespace, settings: Settings) -> int:
+    """Turn off 2FA and forget the encrypted secret."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    with Session(engine) as session:
+        user = _cli_user(session, args.username)
+        disable_totp(session, user=user, actor=AuditActor(username="cli"))
+    print(f"2FA disabled for {user.username}.")
+    return 0
+
+
+def users_list_command(args: argparse.Namespace, settings: Settings) -> int:
+    """Print the users, roles and state."""
+    engine = create_db_engine(args.database_url or settings.database_url)
+    create_tables(engine)
+    with Session(engine) as session:
+        rows = [
+            [
+                user.username,
+                user.role,
+                "yes" if user.active else "no",
+                "yes" if user.totp_enabled else "no",
+            ]
+            for user in list_users(session)
+        ]
+    _print_table(["username", "role", "active", "2fa"], rows)
+    return 0
+
+
 def restore_test_run(args: argparse.Namespace, settings: Settings) -> int:
     """Restore one run into a scratch database and compare it."""
     engine = create_db_engine(args.database_url or settings.database_url)
@@ -570,6 +693,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return admin_create(args, settings)
         if args.command == "admin" and args.admin_command == "totp":
             return admin_totp(args, settings)
+        if args.command == "users" and args.users_command == "add":
+            return users_add(args, settings)
+        if args.command == "users" and args.users_command == "set-role":
+            return users_set_role(args, settings)
+        if args.command == "users" and args.users_command == "reset-password":
+            return users_reset_password(args, settings)
+        if args.command == "users" and args.users_command == "disable-2fa":
+            return users_disable_2fa(args, settings)
+        if args.command == "users" and args.users_command == "list":
+            return users_list_command(args, settings)
         if args.command == "secrets" and args.secrets_command == "rotate":
             return rotate_secret_values(args, settings)
         if args.command == "push" and args.push_command == "keys":
@@ -586,7 +719,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return scheduler_run_command(args)
         if args.command == "agent" and args.agent_command == "run":
             return agent_run_command(args, settings)
-    except (DbmonError, AuthError, SecretKeyError, ValueError) as exc:
+    except (DbmonError, AuthError, SecretKeyError, UserError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     return 2

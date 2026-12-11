@@ -13,7 +13,7 @@ from app.adapters.mongo_compat import family_for_version as mongo_family
 from app.adapters.mysql_compat import family_for_version as mysql_family
 from app.adapters.oracle_compat import family_for_version
 from app.adapters.sqlserver_compat import family_for_version as sqlserver_family
-from app.api.deps import get_app_settings, get_session
+from app.api.deps import enforce_route_permission, get_app_settings, get_session
 from app.api.validation import field_error
 from app.config import Settings
 from app.core.domain import DatabaseCredential
@@ -31,7 +31,11 @@ from app.services.secrets import (
     save_credential,
 )
 
-router = APIRouter(prefix="/api/servers", tags=["servers"])
+router = APIRouter(
+    prefix="/api/servers",
+    tags=["servers"],
+    dependencies=[Depends(enforce_route_permission)],
+)
 SERVER_FIELDS = (
     "name", "engine", "version", "host", "port", "database", "username",
     "tool_path", "sslmode", "is_scratch", "enabled",

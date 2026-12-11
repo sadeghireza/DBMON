@@ -8,6 +8,7 @@ import {
   type Agent,
   type AgentCreated,
 } from "./api";
+import { useRole } from "./roles";
 import { StatusChip } from "./ui";
 
 function messageOf(error: unknown): string {
@@ -25,6 +26,7 @@ function certificateText(agent: Agent): string {
 }
 
 export function AgentsTab() {
+  const { can } = useRole();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [name, setName] = useState("");
   const [created, setCreated] = useState<AgentCreated | null>(null);
@@ -134,7 +136,7 @@ export function AgentsTab() {
                   <p className="row-meta">
                     Jobs: {agent.jobs.length ? agent.jobs.join(", ") : "none"}
                   </p>
-                  {!agent.revoked && (
+                  {!agent.revoked && can("manage_agents") && (
                     <div className="row-actions">
                       <input
                         className="mono"
@@ -151,13 +153,15 @@ export function AgentsTab() {
                   )}
                 </div>
                 <div className="row-actions">
-                  <button
-                    className="ghost danger"
-                    disabled={agent.revoked}
-                    onClick={() => void revoke(agent)}
-                  >
-                    Revoke
-                  </button>
+                  {can("manage_agents") && (
+                    <button
+                      className="ghost danger"
+                      disabled={agent.revoked}
+                      onClick={() => void revoke(agent)}
+                    >
+                      Revoke
+                    </button>
+                  )}
                 </div>
               </li>
             ))}
@@ -165,6 +169,7 @@ export function AgentsTab() {
         )}
       </section>
 
+      {can("manage_agents") && (
       <section className="panel">
         <div className="panel-head">
           <h3>Enrol an agent</h3>
@@ -223,6 +228,7 @@ export function AgentsTab() {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }
