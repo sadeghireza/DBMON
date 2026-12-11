@@ -43,6 +43,7 @@ class Server(SQLModel, table=True):
     tool_path: str | None = Field(default=None)
     sslmode: str | None = Field(default=None)
     credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
+    detected_version: str | None = Field(default=None)
     is_scratch: bool = Field(default=False)
     enabled: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
@@ -102,6 +103,8 @@ class BackupJob(SQLModel, table=True):
     remote_keep_monthly: int = Field(default=12, ge=0)
     remote_keep_yearly: int = Field(default=4, ge=0)
     tags: str = Field(default="")
+    oracle_remap_schema: str | None = Field(default=None)
+    oracle_remap_tablespace: str | None = Field(default=None)
     enabled: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
 
@@ -129,6 +132,7 @@ class BackupRun(SQLModel, table=True):
     restore_test_error: str | None = None
     log_path: str | None = None
     error: str | None = None
+    details: str | None = Field(default=None)
     held: bool = Field(default=False)
 
 

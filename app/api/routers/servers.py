@@ -9,14 +9,18 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
+from app.adapters.oracle_compat import family_for_version
 from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error
 from app.config import Settings
 from app.core.domain import DatabaseCredential
+from app.core.enums import Engine
 from app.core.errors import DbmonError
 from app.models import BackupJob, Server
-from app.schemas import ServerCreate, ServerRead, ServerUpdate
+from app.schemas import ServerCreate, ServerRead, ServerUpdate, TestResult
 from app.services.audit import actor_from_request, audit_changes, model_values, record_audit
+from app.services.records import server_to_domain
+from app.services.runtime import build_adapter
 from app.services.secrets import (
     SecretCipher,
     SecretKeyError,
@@ -31,13 +35,35 @@ SERVER_FIELDS = (
 )
 
 
+def _compatibility(row: Server) -> dict[str, object]:
+    """Return the family row that the panel shows for one server."""
+    if row.engine == Engine.ORACLE.value:
+        family = family_for_version(row.version)
+        return {
+            "version_family": family.family,
+            "version_label": family.label,
+            "write_support": family.write_support,
+            "unsupported": list(family.not_supported),
+            "min_privileges": list(family.min_privileges),
+        }
+    return {
+        "version_family": row.version,
+        "version_label": f"PostgreSQL {row.version}",
+        "write_support": True,
+        "unsupported": [],
+        "min_privileges": [],
+    }
+
+
 def to_read(row: Server) -> ServerRead:
     """Convert a row without any secret value."""
     return ServerRead(
+        **_compatibility(row),
         id=row.id or 0,
         name=row.name,
         engine=row.engine,
         version=row.version,
+        detected_version=row.detected_version,
         host=row.host,
         port=row.port,
         database=row.database,
@@ -68,6 +94,60 @@ def list_servers(session: Session = Depends(get_session)) -> list[ServerRead]:
     """List registered servers. Credential values are never returned."""
     rows = session.exec(select(Server).order_by(Server.name)).all()
     return [to_read(row) for row in rows]
+
+
+@router.post("/{server_id}/test", response_model=TestResult)
+def test_server(
+    server_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+) -> TestResult:
+    """Connect with the stored credential and show the server banner.
+
+    For Oracle this also stores the version the server reported, so the
+    panel can show the detected version beside the configured family.
+    """
+    row = session.get(Server, server_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Server not found.")
+    if row.credential_ref is None:
+        return TestResult(ok=False, message="No password is stored for this server.")
+    credential = load_credential(session, _cipher(), row.credential_ref)
+    adapter = build_adapter(row, settings)
+    try:
+        banner = adapter.connect_test(server_to_domain(row), credential)
+    except (DbmonError, OSError, ValueError) as exc:
+        message = str(exc)
+        record_audit(
+            session,
+            action="test",
+            entity_type="server",
+            entity_id=row.id,
+            entity_name=row.name,
+            field_name="connection",
+            new_value="failed",
+            actor=actor_from_request(request),
+            timezone=settings.local_timezone,
+        )
+        return TestResult(ok=False, message=message)
+    detected = getattr(adapter, "detected_version", "")
+    if row.engine == Engine.ORACLE.value and detected and row.detected_version != detected:
+        row.detected_version = detected
+        session.add(row)
+        session.commit()
+    record_audit(
+        session,
+        action="test",
+        entity_type="server",
+        entity_id=row.id,
+        entity_name=row.name,
+        field_name="connection",
+        new_value="ok",
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
+    return TestResult(ok=True, message=banner)
 
 
 @router.post("", response_model=ServerRead, status_code=201)

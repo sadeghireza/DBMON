@@ -22,7 +22,7 @@ from app.core.artifact_manifest import ArtifactManifest
 from app.core.domain import DatabaseServer
 from app.core.enums import Engine, RunStatus
 from app.core.errors import DbmonError
-from app.core.fingerprint import compare_fingerprints
+from app.core.fingerprint import SourceFingerprint, compare_fingerprints
 from app.models import BackupJob, BackupRun
 from app.services.alerts import RESTORE_TEST_FAILED, send_alert
 from app.services.audit import record_event
@@ -140,11 +140,6 @@ def run_restore_test(
         return _refuse(session, run, job, moment, "the run has no artifact")
     if run.status not in SUCCESS_STATUSES:
         return _refuse(session, run, job, moment, "the run is not a verified backup")
-    if not hasattr(adapter, "fingerprint") or not hasattr(adapter, "psql_run"):
-        return _refuse(session, run, job, moment, "restore tests need PostgreSQL with psql")
-    if server.engine is not Engine.POSTGRESQL:
-        return _refuse(session, run, job, moment, "restore tests need PostgreSQL")
-
     try:
         manifest = storage.read_manifest(name)
     except (DbmonError, OSError) as exc:
@@ -156,9 +151,27 @@ def run_restore_test(
             run,
             job,
             moment,
-            "the manifest has no source fingerprint. Set DBMON_PSQL_PATH_<version> "
-            "and run a new backup.",
+            "the manifest has no source fingerprint. Run a new backup so the "
+            "fingerprint queries can fill it.",
         )
+    if server.engine is Engine.ORACLE:
+        return _oracle_test(
+            session=session,
+            run=run,
+            job=job,
+            execution=execution,
+            manifest=manifest,
+            source=source,
+            settings=settings,
+            storage=storage,
+            remote=remote,
+            moment=moment,
+            sender=sender,
+        )
+    if not hasattr(adapter, "fingerprint") or not hasattr(adapter, "psql_run"):
+        return _refuse(session, run, job, moment, "restore tests need PostgreSQL with psql")
+    if server.engine is not Engine.POSTGRESQL:
+        return _refuse(session, run, job, moment, "restore tests need PostgreSQL")
 
     scratch = new_scratch_name()
     result: RestoreTestResult
@@ -196,6 +209,160 @@ def run_restore_test(
 
     _save(session, run, job, manifest, result, moment, storage, remote, sender)
     return result
+
+
+ORACLE_SCHEMA_PREFIX = "DBMON_V_"
+
+
+def new_oracle_schema() -> str:
+    """Return a short throwaway schema name that also fits Oracle 11g."""
+    return f"{ORACLE_SCHEMA_PREFIX}{random_tokens.token_hex(4).upper()}"
+
+
+def _scratch_credential(session: Session, row) -> object | None:
+    if row.credential_ref is None:
+        return None
+    from app.services.secrets import SecretCipher, load_credential
+
+    return load_credential(session, SecretCipher.from_environment(), row.credential_ref)
+
+
+def _rename_owner(source: SourceFingerprint, old: str, new: str) -> SourceFingerprint:
+    """Move the restored tables back under the source owner names."""
+    if old == new:
+        return source
+    prefix = old.upper() + "."
+    tables = tuple(
+        replace(table, table=new.upper() + "." + table.table[len(prefix) :])
+        if table.table.upper().startswith(prefix)
+        else table
+        for table in source.tables
+    )
+    objects = tuple(
+        replace(item, owner=new.upper()) if item.owner.upper() == old.upper() else item
+        for item in source.objects
+    )
+    return SourceFingerprint(tables=tables, objects=objects)
+
+
+def _oracle_test(
+    *,
+    session: Session,
+    run: BackupRun,
+    job: BackupJob,
+    execution: JobExecution,
+    manifest: ArtifactManifest,
+    source: SourceFingerprint,
+    settings,
+    storage: StorageAdapter,
+    remote: StorageAdapter | None,
+    moment: datetime,
+    sender,
+) -> RestoreTestResult:
+    """Restore an Oracle dump into a throwaway schema on the test server only."""
+    from sqlmodel import select
+
+    from app.core.enums import Engine as Engines
+    from app.models import Server
+    from app.services.records import server_to_domain
+    from app.services.runtime import build_adapter
+
+    if execution.server.engine is not Engines.ORACLE:
+        return _refuse(session, run, job, moment, "restore tests need Oracle or PostgreSQL")
+    target_row = session.exec(
+        select(Server).where(
+            Server.engine == Engines.ORACLE.value,
+            Server.is_scratch == True,  # noqa: E712
+            Server.enabled == True,  # noqa: E712
+            Server.id != job.server_id,
+        )
+    ).first()
+    if target_row is None:
+        return _refuse(
+            session,
+            run,
+            job,
+            moment,
+            "no Oracle test server is registered. Add an Oracle server with the "
+            "restore test target box ticked. DBMON never restores into the source.",
+        )
+    credential = _scratch_credential(session, target_row)
+    if credential is None:
+        return _refuse(session, run, job, moment, "the Oracle test server has no password")
+    target_server = server_to_domain(target_row)
+    adapter = build_adapter(target_row, settings)
+    tablespace, source_owner = _remap_choices(job, source)
+    schema = new_oracle_schema()
+    schema_password = random_tokens.token_urlsafe(18)
+    result: RestoreTestResult
+    created = False
+    try:
+        adapter.create_scratch_schema(target_server, credential, schema, schema_password)
+        created = True
+        artifact = storage.get(
+            Path(run.artifact_path).name,
+            Path(settings.workdir) / "restore-test" / Path(run.artifact_path).name,
+        )
+        adapter.import_into_schema(
+            artifact,
+            target_server,
+            credential,
+            source_owner=source_owner,
+            schema=schema,
+            remap_tablespace=tablespace,
+        )
+        restored = adapter.fingerprint(target_server, credential, owners=(schema,))
+        renamed = _rename_owner(restored, schema, source_owner)
+        problems = compare_fingerprints(source, renamed)
+        if problems:
+            result = RestoreTestResult(
+                status="failed",
+                detail=f"{len(problems)} table difference(s)",
+                tables_checked=len(source.tables),
+                problems=tuple(problems),
+            )
+        else:
+            result = RestoreTestResult(
+                status="passed",
+                detail=f"{len(source.tables)} table(s) match in schema {schema}",
+                tables_checked=len(source.tables),
+            )
+    except (DbmonError, OSError) as exc:
+        result = RestoreTestResult(status="failed", detail=f"{type(exc).__name__}: {exc}")
+    finally:
+        if created:
+            ok, note = adapter.drop_scratch_schema(target_server, credential, schema)
+            if not ok:
+                result = RestoreTestResult(
+                    status="failed",
+                    detail=(
+                        f"CLEANUP FAILED: the scratch schema {schema} on "
+                        f"{target_server.name} may still exist. {note}. "
+                        f"Drop it by hand before the next run test."
+                    ),
+                    tables_checked=result.tables_checked,
+                    problems=result.problems,
+                )
+    _save(session, run, job, manifest, result, moment, storage, remote, sender)
+    return result
+
+
+def _remap_choices(job: BackupJob, source: SourceFingerprint) -> tuple[str, str]:
+    """Return the tablespace pair and source owner for impdp."""
+    mapping = (job.oracle_remap_schema or "").strip()
+    source_owner = ""
+    if source.tables:
+        source_owner = source.tables[0].table.split(".", 1)[0].upper()
+    elif source.objects:
+        source_owner = source.objects[0].owner.upper()
+    if ":" in mapping:
+        left, right = mapping.split(":", 1)
+        source_owner = left.strip().upper() or source_owner
+        mapping = right.strip()
+    tablespace = (job.oracle_remap_tablespace or "").strip()
+    if ":" not in tablespace:
+        tablespace = ""
+    return tablespace, source_owner or "SYSTEM"
 
 
 def _refuse(

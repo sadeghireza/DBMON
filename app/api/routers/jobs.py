@@ -48,7 +48,8 @@ JOB_FIELDS = (
     "retention_copies", "keep_daily", "keep_weekly", "keep_monthly",
     "keep_yearly", "size_cap_gb", "remote_retention_days",
     "remote_retention_copies", "remote_keep_daily", "remote_keep_weekly",
-    "remote_keep_monthly", "remote_keep_yearly", "enabled",
+    "remote_keep_monthly", "remote_keep_yearly", "oracle_remap_schema",
+    "oracle_remap_tablespace", "enabled",
 )
 
 
@@ -93,6 +94,8 @@ def to_read(session: Session, row: BackupJob) -> JobRead:
         remote_keep_weekly=row.remote_keep_weekly,
         remote_keep_monthly=row.remote_keep_monthly,
         remote_keep_yearly=row.remote_keep_yearly,
+        oracle_remap_schema=row.oracle_remap_schema,
+        oracle_remap_tablespace=row.oracle_remap_tablespace,
         enabled=row.enabled,
         created_at=row.created_at,
     )
@@ -226,6 +229,8 @@ def _apply(row: BackupJob, payload: JobCreate | JobUpdate) -> None:
     row.remote_keep_weekly = payload.remote_keep_weekly
     row.remote_keep_monthly = payload.remote_keep_monthly
     row.remote_keep_yearly = payload.remote_keep_yearly
+    row.oracle_remap_schema = (payload.oracle_remap_schema or "").strip() or None
+    row.oracle_remap_tablespace = (payload.oracle_remap_tablespace or "").strip() or None
     row.enabled = payload.enabled
 
 
@@ -624,6 +629,7 @@ def to_run_read(session: Session, run: BackupRun, outcome=None) -> RunRead:
         restore_tested_at=run.restore_tested_at,
         log_path=run.log_path,
         error=run.error,
+        details=run.details,
     )
 
 

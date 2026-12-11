@@ -1,4 +1,4 @@
-"""Version-specific tool discovery and the Oracle stub."""
+"""Version-specific tool discovery and the Oracle adapter basics."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from app.adapters.oracle import OracleAdapter
+from app.adapters.oracle_config import oracle_config
 from app.adapters.tools import oracle_tools, pg_dump_path, version_key
 from app.core.enums import Engine
 from app.core.errors import ToolNotFoundError
@@ -51,29 +52,37 @@ def test_oracle_tool_discovery_requires_a_tool() -> None:
         oracle_tools("21c", {}, which=lambda _: None)
 
 
-def test_oracle_backup_is_a_clear_stub(tmp_path: Path) -> None:
+def test_config_resolves_paths_from_one_home_directory() -> None:
+    config = oracle_config(
+        "19c",
+        {
+            "DBMON_ORACLE_HOME_19C": "/opt/oracle/19c",
+            "DBMON_ORACLE_DUMP_PATH": "/u01/dpump",
+            "PATH": "/usr/bin",
+        },
+    )
+    assert config.bin_dir == "/opt/oracle/19c/bin"
+    assert config.dump_path == "/u01/dpump"
+    assert config.connect_string("db1", 1521, "ORCL") == "db1:1521/ORCL"
+
+
+def test_tns_alias_wins_when_it_is_configured() -> None:
+    config = oracle_config(
+        "19c",
+        {"DBMON_ORACLE_CONNECT_IDENTIFIER": "ORCL_ALIAS", "PATH": "/usr/bin"},
+    )
+    assert config.connect_string("db1", 1521, "ORCL") == "ORCL_ALIAS"
+
+
+def test_oracle_capabilities_are_reported(tmp_path: Path) -> None:
     adapter = OracleAdapter(
         FakeCommandRunner(),
-        "19c",
-        {"expdp": "/opt/oracle/19c/bin/expdp"},
+        "23ai",
+        config=oracle_config("23ai", {"PATH": "/usr/bin"}),
     )
-    from app.core.domain import DatabaseCredential, DatabaseServer
-
-    server = DatabaseServer(
-        name="ora",
-        engine=Engine.ORACLE,
-        version="19c",
-        host="127.0.0.1",
-        port=1521,
-        database="ORCL",
-    )
-    with pytest.raises(NotImplementedError, match="piece 2"):
-        adapter.backup(server, DatabaseCredential("system", "secret"), tmp_path)
-
-
-def test_oracle_capabilities_are_reported() -> None:
-    adapter = OracleAdapter(FakeCommandRunner(), "23ai", {"rman": "/opt/rman"})
     capabilities = adapter.capabilities()
     assert capabilities.engine == "oracle"
-    assert capabilities.supports_point_in_time is True
+    assert capabilities.output_format == "datapump"
+    assert capabilities.supports_point_in_time is False
+    assert capabilities.supports_parallel_restore is True
     assert adapter.detect_version() == "23ai"

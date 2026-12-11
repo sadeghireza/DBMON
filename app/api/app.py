@@ -23,6 +23,7 @@ from app.api.routers import (
     jobs,
     mobile,
     notifications,
+    oracle_support,
     push_settings,
     runs,
     servers,
@@ -83,6 +84,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(agent_api.router)
     app.include_router(mobile.router)
     app.include_router(push_settings.router)
+    app.include_router(oracle_support.router)
 
     @app.get("/m/manifest.webmanifest", include_in_schema=False)
     def mobile_manifest() -> FileResponse:

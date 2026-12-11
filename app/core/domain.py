@@ -68,6 +68,8 @@ class BackupJobSpec:
     parallel_jobs: int = 1
     tags: tuple[str, ...] = ()
     enabled: bool = True
+    oracle_remap_schema: str | None = None
+    oracle_remap_tablespace: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +84,11 @@ class BackupOptions:
 
 @dataclass(frozen=True, slots=True)
 class BackupArtifact:
-    """One finished dump file on local disk, before the storage copy."""
+    """One finished dump file on local disk, before the storage copy.
+
+    ``details`` carries engine facts for the run record, for example the
+    Data Pump exit status and the master table name. It never holds a secret.
+    """
 
     path: Path
     size_bytes: int
@@ -91,6 +97,7 @@ class BackupArtifact:
     database: str
     created_at: datetime
     duration_seconds: float = 0.0
+    details: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)

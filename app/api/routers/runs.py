@@ -107,6 +107,7 @@ def to_read(run: BackupRun, job_name: str) -> RunRead:
         restore_tested_at=run.restore_tested_at,
         log_path=run.log_path,
         error=run.error,
+        details=run.details,
     )
 
 

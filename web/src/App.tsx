@@ -14,6 +14,7 @@ import { AuditView } from "./audit";
 import { LoginScreen } from "./auth";
 import { DashboardView, ServerView } from "./dashboard";
 import { JobsTab } from "./jobs";
+import { OracleSupportView } from "./oracle";
 import { RunsPanel } from "./runs";
 import { AlertsTab, DestinationsTab, ServersTab } from "./settings";
 import { Icon, type IconName } from "./ui";
@@ -26,6 +27,7 @@ type View =
   | "jobs"
   | "servers"
   | "storage"
+  | "oracle"
   | "agents"
   | "audit"
   | "settings";
@@ -45,6 +47,7 @@ const NAV: { label: string; items: { view: View; label: string; icon: IconName }
       { view: "jobs", label: "Jobs", icon: "jobs" },
       { view: "servers", label: "Servers", icon: "servers" },
       { view: "storage", label: "Storage", icon: "storage" },
+      { view: "oracle", label: "Oracle support", icon: "servers" },
       { view: "agents", label: "Agents", icon: "agents" },
     ],
   },
@@ -65,6 +68,7 @@ const TITLES: Record<View, { title: string; subtitle: string }> = {
   jobs: { title: "Jobs", subtitle: "Schedules, retention and storage" },
   servers: { title: "Servers", subtitle: "Source databases" },
   storage: { title: "Storage", subtitle: "Destinations and remote copies" },
+  oracle: { title: "Oracle support", subtitle: "Version families, privileges and limits" },
   agents: { title: "Agents", subtitle: "Outbound backup runners" },
   audit: { title: "Audit log", subtitle: "Who changed what, field by field" },
   settings: { title: "Settings", subtitle: "Alert channels" },
@@ -217,6 +221,7 @@ export default function App() {
           {view === "jobs" && <JobsTab />}
           {view === "servers" && <ServersTab />}
           {view === "storage" && <DestinationsTab />}
+          {view === "oracle" && <OracleSupportView />}
           {view === "agents" && <AgentsTab />}
           {view === "audit" && <AuditView />}
           {view === "settings" && <AlertsTab />}

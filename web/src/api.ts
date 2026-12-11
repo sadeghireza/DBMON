@@ -18,12 +18,38 @@ export interface Server {
   is_scratch: boolean;
   enabled: boolean;
   password_set: boolean;
+  version_family: string;
+  version_label: string;
+  detected_version: string | null;
+  write_support: boolean;
+  unsupported: string[];
+  min_privileges: string[];
   created_at: string;
+}
+
+export interface OracleCompatibilityRow {
+  family: string;
+  label: string;
+  support: string;
+  datapump_client: string;
+  min_privileges: string[];
+  not_supported: string[];
+  dump_parameters: string[];
 }
 
 export type ServerInput = Omit<
   Server,
-  "id" | "password_set" | "created_at" | "tool_path" | "sslmode"
+  | "id"
+  | "password_set"
+  | "created_at"
+  | "tool_path"
+  | "sslmode"
+  | "version_family"
+  | "version_label"
+  | "detected_version"
+  | "write_support"
+  | "unsupported"
+  | "min_privileges"
 > & {
   tool_path: string;
   sslmode: string;
@@ -88,6 +114,8 @@ export interface Job {
   schema_only: boolean;
   dump_format: string;
   parallel_jobs: number;
+  oracle_remap_schema: string | null;
+  oracle_remap_tablespace: string | null;
   enabled: boolean;
   created_at: string | null;
 }
@@ -601,6 +629,12 @@ export const updateServer = (id: number, input: ServerInput) =>
 
 export const deleteServer = (id: number) =>
   request<void>(`/api/servers/${id}`, { method: "DELETE" });
+
+export const testServer = (id: number) =>
+  request<TestResult>(`/api/servers/${id}/test`, { method: "POST" });
+
+export const fetchOracleCompatibility = () =>
+  request<OracleCompatibilityRow[]>("/api/oracle/compatibility");
 
 export const createDestination = (input: DestinationInput) =>
   request<Destination>("/api/destinations", { method: "POST", body: body(input) });

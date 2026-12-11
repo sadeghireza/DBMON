@@ -59,7 +59,12 @@ def build_adapter(server: Server, settings: Settings) -> EngineAdapter:
             sslmode=sslmode,
         )
     if server.engine == Engine.ORACLE.value:
-        return OracleAdapter.for_version(runner, server.version)
+        return OracleAdapter.for_version(
+            runner,
+            server.version,
+            command_timeout_seconds=settings.command_timeout_seconds,
+            min_artifact_bytes=settings.min_artifact_bytes,
+        )
     raise DbmonError(f"Unsupported engine: {server.engine}")
 
 

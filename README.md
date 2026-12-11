@@ -3,11 +3,11 @@
 Self-hosted database backup manager with scheduled backups, off-host copies,
 verified restores and a web panel.
 
-This repository contains **pieces 1 and 2**: the skeleton, the domain core,
-the PostgreSQL backup path, local storage with SHA-256 manifests, the CLI, a
-read-only API, a time-zone aware scheduler daemon, job locks, catch-up,
-daily/weekly/monthly retention, audit rows and the test suite. Oracle, SFTP,
-S3, auth, notifications and restore execution are stubs or later pieces.
+This repository contains the skeleton, the domain core, the PostgreSQL backup
+path, the Oracle Data Pump path, local storage with SHA-256 manifests, the
+CLI, the API, a time-zone aware scheduler daemon, job locks, catch-up,
+daily/weekly/monthly retention, audit rows, the panel, the phone app and the
+test suite. SQL Server and MongoDB are later pieces.
 
 ## Features
 
@@ -29,14 +29,17 @@ S3, auth, notifications and restore execution are stubs or later pieces.
 - FastAPI: `/api/health`, `/api/servers`, `/api/runs`.
 - React + Vite panel source that lists servers and runs.
 - Alembic migrations for the full schema.
-- Oracle `expdp`/`rman` discovery and an interface-complete stub.
-- SFTP and S3 adapter stubs with the same storage interface.
+- Oracle 19c, 21c and 23ai backup through `expdp`, a read-only fingerprint,
+  a restore test into a throwaway schema on a separate test server, and a
+  compatibility table in the panel and in `docs/ORACLE.md`. 11g and 12c are
+  read-only best effort.
+- SFTP and S3 destinations with the same storage interface.
 
 ## Layout
 
 ```
 app/core        pure domain: servers, jobs, runs, retention, health, cron
-app/adapters    PostgreSQL, Oracle stub, local/SFTP/S3 storage, command runner
+app/adapters    PostgreSQL, Oracle, local/SFTP/S3 storage, command runner
 app/services    scheduler, backup runner, verifier, restorer, retention,
                 audit, locks, notifier, secrets
 app/models      SQLModel tables

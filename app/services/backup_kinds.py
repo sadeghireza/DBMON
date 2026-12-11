@@ -49,6 +49,19 @@ POSTGRES_KINDS = (
 
 ORACLE_KINDS = (
     BackupKind(
+        key="full",
+        label="Data Pump export",
+        description=(
+            "expdp with CONTENT=ALL, packed with its log. Restore by impdp into a "
+            "scratch schema."
+        ),
+    ),
+    BackupKind(
+        key="schema",
+        label="Metadata only",
+        description="expdp with CONTENT=METADATA_ONLY. Definitions without row data.",
+    ),
+    BackupKind(
         key="level0",
         label="Level 0 (full)",
         description="RMAN level 0. The full piece of an incremental chain. Next piece.",

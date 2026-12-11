@@ -44,6 +44,8 @@ def job_to_domain(row: BackupJob) -> BackupJobSpec:
         parallel_jobs=row.parallel_jobs,
         tags=tuple(tag.strip() for tag in row.tags.split(",") if tag.strip()),
         enabled=row.enabled,
+        oracle_remap_schema=row.oracle_remap_schema,
+        oracle_remap_tablespace=row.oracle_remap_tablespace,
     )
 
 

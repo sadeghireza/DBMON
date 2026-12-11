@@ -7,6 +7,7 @@ log file, the manifest or an error message.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,6 +45,7 @@ class BackupOutcome:
     remote_status: str = "not_set"
     error: str | None = None
     duration_seconds: float = 0.0
+    details: str | None = None
 
 
 def log_line(log_path: Path, message: str) -> None:
@@ -151,6 +153,9 @@ def run_backup(
         else:
             artifact = adapter.backup(server, credential, workdir, progress=callback)
         log_line(log_path, f"dump finished bytes={artifact.size_bytes}")
+        details = json.dumps(artifact.details) if artifact.details else None
+        if artifact.details:
+            log_line(log_path, "dump details " + details)
         fingerprint = source_fingerprint(adapter, server, credential, log_path)
         if fingerprint is not None:
             log_line(log_path, f"fingerprint tables={len(fingerprint.tables)}")
@@ -193,7 +198,9 @@ def run_backup(
             )
         log_line(log_path, f"verified sha256={report.sha256}")
         if remote is None:
-            return _verified(started, artifact, stored, report.size_bytes, report.sha256)
+            return _verified(
+                started, artifact, stored, report.size_bytes, report.sha256, details=details
+            )
         copy = _copy_remote(remote, artifact, manifest, log_path)
         if not copy.ok or copy.artifact_reference is None:
             return _failed(
@@ -218,6 +225,7 @@ def run_backup(
             remote_artifact_path=copy.artifact_reference,
             remote_manifest_path=copy.manifest_reference,
             remote_status="ok",
+            details=details,
         )
     except BackupTimeout as exc:
         log_line(log_path, f"timeout {exc}")
@@ -264,6 +272,7 @@ def _verified(
     remote_artifact_path: str | None = None,
     remote_manifest_path: str | None = None,
     remote_status: str = "not_set",
+    details: str | None = None,
 ) -> BackupOutcome:
     return BackupOutcome(
         status=status,
@@ -278,6 +287,7 @@ def _verified(
         remote_manifest_path=remote_manifest_path,
         remote_status=remote_status,
         duration_seconds=artifact.duration_seconds,
+        details=details,
     )
 
 

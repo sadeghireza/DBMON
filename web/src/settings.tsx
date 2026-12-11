@@ -23,6 +23,7 @@ import {
   fetchServers,
   setJobRemote,
   testDestination,
+  testServer,
   updateDestination,
   updateServer,
   type Destination,
@@ -205,12 +206,33 @@ function ServerEditor({
           <input value={form.name} onChange={(event) => set("name", event.target.value)} />
         </Field>
         <Field label="Engine" error={errors.engine}>
-          <select value={form.engine} onChange={(event) => set("engine", event.target.value)}>
+          <select
+            value={form.engine}
+            onChange={(event) => {
+              const next = event.target.value;
+              set("engine", next);
+              if (next === "oracle") {
+                if (form.version === "16") set("version", "19c");
+                if (form.port === "5432") set("port", "1521");
+              } else {
+                if (form.version === "19c") set("version", "16");
+                if (form.port === "1521") set("port", "5432");
+              }
+            }}
+          >
             <option value="postgresql">PostgreSQL</option>
             <option value="oracle">Oracle</option>
           </select>
         </Field>
-        <Field label="Engine version" hint="Major version, for example 16." error={errors.version}>
+        <Field
+          label="Engine version"
+          hint={
+            form.engine === "oracle"
+              ? "Family or release, for example 19c, 21c, 23ai or 19.3.0."
+              : "Major version, for example 16."
+          }
+          error={errors.version}
+        >
           <input value={form.version} onChange={(event) => set("version", event.target.value)} />
         </Field>
         <Field label="Port" error={errors.port}>
@@ -245,7 +267,11 @@ function ServerEditor({
         </Field>
         <Field
           label="Tool path"
-          hint="Optional. Exact pg_dump path for this version."
+          hint={
+            form.engine === "oracle"
+              ? "Optional. Exact expdp path. Else set DBMON_ORACLE_HOME_<version>."
+              : "Optional. Exact pg_dump path for this version."
+          }
           error={errors.tool_path}
           wide
         >
@@ -295,6 +321,24 @@ export function ServersTab() {
   const [editor, setEditor] = useState<Editor<Server>>({ mode: "closed" });
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [results, setResults] = useState<Record<number, TestResult>>({});
+  const [testing, setTesting] = useState<number | null>(null);
+
+  const runTest = async (row: Server) => {
+    setTesting(row.id);
+    try {
+      const result = await testServer(row.id);
+      setResults((current) => ({ ...current, [row.id]: result }));
+      load();
+    } catch (failure) {
+      setResults((current) => ({
+        ...current,
+        [row.id]: { ok: false, message: messageOf(failure) },
+      }));
+    } finally {
+      setTesting(null);
+    }
+  };
 
   const load = () => {
     fetchServers()
@@ -344,15 +388,36 @@ export function ServersTab() {
                 <div className="row-main">
                   <div className="row-title">
                     <strong>{row.name}</strong>
+                    <span className="pill quiet">{row.version_label || row.version}</span>
                     <StatePill ok={row.password_set} label={row.password_set ? "password set" : "no password"} />
+                    {!row.write_support && <StatePill ok={false} label="read-only" />}
                     {!row.enabled && <StatePill ok={false} label="disabled" />}
                   </div>
                   <p className="row-meta mono">
                     {row.engine} {row.version} · {row.username || "no user"}@{row.host}:{row.port}/
                     {row.database}
                   </p>
+                  {row.detected_version && (
+                    <p className="row-meta mono">detected version {row.detected_version}</p>
+                  )}
+                  {row.engine === "oracle" && row.unsupported.length > 0 && (
+                    <p className="row-meta">Not supported: {row.unsupported.join("; ")}</p>
+                  )}
+                  {results[row.id] && (
+                    <p className={results[row.id].ok ? "probe ok" : "probe bad"}>
+                      <span className="dot" />
+                      {results[row.id].message}
+                    </p>
+                  )}
                 </div>
                 <div className="row-actions">
+                  <button
+                    className="ghost"
+                    onClick={() => void runTest(row)}
+                    disabled={testing === row.id || !row.password_set}
+                  >
+                    {testing === row.id ? "Testing…" : "Test connection"}
+                  </button>
                   <button className="ghost" onClick={() => setEditor({ mode: "edit", row })}>
                     Edit
                   </button>

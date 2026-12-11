@@ -26,6 +26,12 @@ class ServerRead(SQLModel):
     is_scratch: bool
     enabled: bool
     password_set: bool = False
+    version_family: str = ""
+    version_label: str = ""
+    detected_version: str | None = None
+    write_support: bool = True
+    unsupported: list[str] = Field(default_factory=list)
+    min_privileges: list[str] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -44,6 +50,7 @@ class RunRead(SQLModel):
     restore_tested_at: datetime | None = None
     log_path: str | None = None
     error: str | None = None
+    details: str | None = None
 
 
 class ServerCreate(BaseModel):
@@ -171,6 +178,8 @@ class JobRead(SQLModel):
     remote_keep_weekly: int = 4
     remote_keep_monthly: int = 12
     remote_keep_yearly: int = 4
+    oracle_remap_schema: str | None = None
+    oracle_remap_tablespace: str | None = None
     enabled: bool = True
     created_at: datetime | None = None
 
@@ -201,6 +210,8 @@ class JobWrite(BaseModel):
     remote_keep_weekly: int = Field(default=4, ge=0, le=1000)
     remote_keep_monthly: int = Field(default=12, ge=0, le=1000)
     remote_keep_yearly: int = Field(default=4, ge=0, le=1000)
+    oracle_remap_schema: str | None = Field(default=None, max_length=128)
+    oracle_remap_tablespace: str | None = Field(default=None, max_length=128)
     enabled: bool = True
 
 

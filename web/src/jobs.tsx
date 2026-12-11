@@ -83,6 +83,8 @@ interface JobFormState {
   schema_only: boolean;
   dump_format: string;
   parallel_jobs: string;
+  oracle_remap_schema: string;
+  oracle_remap_tablespace: string;
   schedule_cron: string;
   timezone: string;
   storage_target: string;
@@ -114,6 +116,8 @@ function emptyJob(servers: Server[], destinations: Destination[]): JobFormState 
     schema_only: false,
     dump_format: "custom",
     parallel_jobs: "1",
+    oracle_remap_schema: "",
+    oracle_remap_tablespace: "",
     schedule_cron: "0 2 * * *",
     timezone: "Asia/Tehran",
     storage_target: destinations.find((row) => row.kind === "local")?.path ?? "",
@@ -145,6 +149,8 @@ function jobFormState(row: Job): JobFormState {
     schema_only: row.schema_only,
     dump_format: row.dump_format,
     parallel_jobs: String(row.parallel_jobs),
+    oracle_remap_schema: row.oracle_remap_schema ?? "",
+    oracle_remap_tablespace: row.oracle_remap_tablespace ?? "",
     schedule_cron: row.schedule_cron,
     timezone: row.timezone,
     storage_target: row.storage_target,
@@ -177,6 +183,8 @@ function toJobInput(form: JobFormState): JobInput {
     schema_only: form.schema_only,
     dump_format: directory ? "directory" : form.dump_format,
     parallel_jobs: Number(form.parallel_jobs) || 1,
+    oracle_remap_schema: form.oracle_remap_schema.trim() || null,
+    oracle_remap_tablespace: form.oracle_remap_tablespace.trim() || null,
     schedule_cron: form.schedule_cron.trim(),
     timezone: form.timezone.trim(),
     storage_target: form.storage_target.trim(),
@@ -538,7 +546,44 @@ function JobEditor({
               </select>
             </Field>
           )}
-          {(form.backup_kind === "full" || form.backup_kind === "directory") && (
+          {engine === "oracle" && (
+            <>
+              <Field
+                label="Parallel workers"
+                hint="Data Pump PARALLEL value, 1 to 16."
+                error={field("parallel_jobs")}
+              >
+                <input
+                  inputMode="numeric"
+                  value={form.parallel_jobs}
+                  onChange={(event) => set("parallel_jobs", event.target.value)}
+                />
+              </Field>
+              <Field
+                label="Restore test schema"
+                hint="The scratch schema name on the Oracle test server. Empty keeps the source owner."
+                error={field("oracle_remap_schema")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_remap_schema}
+                  onChange={(event) => set("oracle_remap_schema", event.target.value)}
+                />
+              </Field>
+              <Field
+                label="Restore test tablespace remap"
+                hint="SOURCE:TARGET. Empty keeps the source tablespaces."
+                error={field("oracle_remap_tablespace")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_remap_tablespace}
+                  onChange={(event) => set("oracle_remap_tablespace", event.target.value)}
+                />
+              </Field>
+            </>
+          )}
+          {engine !== "oracle" && (form.backup_kind === "full" || form.backup_kind === "directory") && (
             <>
               {form.backup_kind === "full" && (
                 <Field label="Format" hint="Directory format uses parallel workers.">
@@ -569,7 +614,7 @@ function JobEditor({
               </Field>
             </>
           )}
-          {form.backup_kind === "schema" && (
+          {engine !== "oracle" && form.backup_kind === "schema" && (
             <Field label="Schema only" wide>
               <input type="checkbox" checked readOnly />
             </Field>

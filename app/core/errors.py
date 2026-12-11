@@ -92,3 +92,54 @@ class RestoreNotAllowed(RestoreError):
 
 class NotConfiguredError(DbmonError):
     code = "not_configured"
+
+
+class OracleClientMissing(DbmonError):
+    """An Oracle client binary or driver is not on this host."""
+
+    code = "oracle_client_missing"
+
+    def __init__(self, binary: str, setting: str, version: str = "") -> None:
+        self.binary = binary
+        self.setting = setting
+        target = f" for Oracle {version}" if version else ""
+        super().__init__(
+            f"Oracle Data Pump client '{binary}'{target} was not found. "
+            f"DBMON looked for the binary named '{binary}' on PATH and under ORACLE_HOME. "
+            f"Set {setting} to the exact path of '{binary}', or set "
+            f"DBMON_ORACLE_HOME to the directory that holds the Oracle binaries."
+        )
+
+
+class OracleNotSupported(DbmonError):
+    """The Oracle family is in the table but does not allow this operation."""
+
+    code = "oracle_not_supported"
+
+
+class OracleSysdbaRefused(DbmonError):
+    """The account is SYSDBA and the job did not ask for it."""
+
+    code = "oracle_sysdba_refused"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The Oracle account connects as SYSDBA. DBMON refuses a backup with "
+            "SYSDBA unless the job asks for it. Put DBMON_ORACLE_ALLOW_SYSDBA=1 in "
+            "the environment, or register a least-privilege account instead."
+        )
+
+
+class OracleDumpFailed(DbmonError):
+    """expdp or impdp failed. The message holds the redacted ORA- lines."""
+
+    code = "oracle_dump_failed"
+
+    def __init__(self, client: str, exit_code: int, detail: str) -> None:
+        self.client = client
+        self.exit_code = exit_code
+        self.detail = detail
+        super().__init__(
+            f"{client} failed with exit code {exit_code}: {detail}" if detail
+            else f"{client} failed with exit code {exit_code}."
+        )

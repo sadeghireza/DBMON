@@ -53,6 +53,7 @@ def finish_run(session: Session, run: BackupRun, outcome: BackupOutcome) -> Back
     run.remote_manifest_path = outcome.remote_manifest_path
     run.remote_status = outcome.remote_status
     run.error = outcome.error
+    run.details = outcome.details
     session.add(run)
     session.commit()
     session.refresh(run)
