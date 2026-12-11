@@ -97,7 +97,7 @@ export function ArtifactsView() {
                         <span className="row-sub">
                           {row.held_by || "unknown"}
                           {row.held_at
-                            ? ` · ${new Date(row.held_at).toLocaleDateString()}`
+                            ? ` · ${new Date(row.held_at).toLocaleDateString("en-GB")}`
                             : ""}
                         </span>
                       )}

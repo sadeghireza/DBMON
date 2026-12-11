@@ -15,7 +15,7 @@ function messageOf(error: unknown): string {
 
 export function formatAuditTime(row: AuditRow): string {
   const moment = new Date(row.local_time || row.occurred_at);
-  return moment.toLocaleString(undefined, {
+  return moment.toLocaleString("en-GB", {
     timeZone: row.timezone || undefined,
     year: "numeric",
     month: "short",

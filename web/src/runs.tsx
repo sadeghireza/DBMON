@@ -104,10 +104,10 @@ function RunDetailPanel({ run, error }: { run: RunDetail | null; error: string |
               <StatusChip status={run.status} />
             </p>
             <DetailRow label="Job" value={run.job_name || String(run.job_id)} />
-            <DetailRow label="Started" value={new Date(run.started_at).toLocaleString()} />
+            <DetailRow label="Started" value={new Date(run.started_at).toLocaleString("en-GB")} />
             <DetailRow
               label="Finished"
-              value={run.finished_at ? new Date(run.finished_at).toLocaleString() : "—"}
+              value={run.finished_at ? new Date(run.finished_at).toLocaleString("en-GB") : "—"}
             />
             <DetailRow label="Size" value={formatBytes(run.size_bytes)} />
             <DetailRow label="Remote copy" value={run.remote_status} />
@@ -118,7 +118,7 @@ function RunDetailPanel({ run, error }: { run: RunDetail | null; error: string |
               value={
                 run.held
                   ? `set by ${run.held_by || "unknown"}${
-                      run.held_at ? ` on ${new Date(run.held_at).toLocaleString()}` : ""
+                      run.held_at ? ` on ${new Date(run.held_at).toLocaleString("en-GB")}` : ""
                     }`
                   : "not held"
               }
@@ -310,7 +310,7 @@ export function RunsPanel({
                     <td>
                       <StatusChip status={run.status} />
                     </td>
-                    <td>{new Date(run.started_at).toLocaleString()}</td>
+                    <td>{new Date(run.started_at).toLocaleString("en-GB")}</td>
                     <td>{formatBytes(run.size_bytes)}</td>
                     <td>
                       <Copies
@@ -326,7 +326,7 @@ export function RunsPanel({
                           <span className="row-meta">
                             {run.held_by || "unknown"}
                             {run.held_at
-                              ? ` · ${new Date(run.held_at).toLocaleDateString()}`
+                              ? ` · ${new Date(run.held_at).toLocaleDateString("en-GB")}`
                               : ""}
                           </span>
                         </span>

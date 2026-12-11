@@ -36,7 +36,7 @@ export function formatTime(value: string | null | undefined): string {
   if (!value) {
     return "—";
   }
-  return new Date(value).toLocaleString(undefined, {
+  return new Date(value).toLocaleString("en-GB", {
     month: "short",
     day: "2-digit",
     hour: "2-digit",
@@ -48,7 +48,7 @@ export function formatDate(value: string | null | undefined): string {
   if (!value) {
     return "—";
   }
-  return new Date(value).toLocaleDateString(undefined, {
+  return new Date(value).toLocaleDateString("en-GB", {
     month: "short",
     day: "2-digit",
   });

@@ -124,7 +124,7 @@ export function AgentsTab() {
                   <p className="row-meta">
                     Last seen:{" "}
                     {agent.last_seen_at
-                      ? new Date(agent.last_seen_at).toLocaleString()
+                      ? new Date(agent.last_seen_at).toLocaleString("en-GB")
                       : "never"}
                   </p>
                   <p className={agent.certificate_ok === false ? "row-meta error" : "row-meta"}>

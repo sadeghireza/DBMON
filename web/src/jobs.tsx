@@ -246,7 +246,7 @@ function toJobInput(form: JobFormState): JobInput {
 }
 
 function formatRun(moment: string, timezone: string): string {
-  return new Date(moment).toLocaleString(undefined, {
+  return new Date(moment).toLocaleString("en-GB", {
     timeZone: timezone,
     weekday: "short",
     day: "2-digit",

@@ -138,7 +138,7 @@ export function UsersTab() {
                   {row.totp_enabled && <span className="tag">2FA</span>}
                 </div>
                 <p className="row-meta mono">
-                  created {new Date(row.created_at).toLocaleString()}
+                  created {new Date(row.created_at).toLocaleString("en-GB")}
                 </p>
               </div>
               <div className="row-actions">

@@ -72,6 +72,10 @@ def test_the_frontend_source_has_no_arabic_script() -> None:
         assert match is None, f"Arabic-script text in {path}: {match.group(0)!r}"
         assert 'dir="rtl"' not in text
         assert 'lang="fa"' not in text
+        assert "toLocaleString()" not in text
+        assert "toLocaleString(undefined" not in text
+        assert "toLocaleDateString()" not in text
+        assert "toLocaleDateString(undefined" not in text
 
 
 def test_the_built_frontend_has_no_arabic_script() -> None:
