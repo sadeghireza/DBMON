@@ -1,10 +1,14 @@
-"""Session guard, CSRF check and security headers.
+"""Session guard, CSRF check, body cap and security headers.
 
 The guard covers every ``/api`` route except login and health. The header
-middleware wraps every response, including 401 and 403 answers.
+middleware wraps every response, including 401 and 403 answers. The body
+middleware refuses a request that is larger than its route needs, before the
+route reads it into memory.
 """
 
 from __future__ import annotations
+
+import ipaddress
 
 from sqlmodel import Session
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -21,11 +25,32 @@ from app.services.auth import (
 )
 
 COOKIE_NAME = "dbmon_session"
+AGENT_UPLOAD_PREFIX = "/api/agent/uploads/"
+MAX_JSON_BODY_BYTES = 1 * 1024 * 1024
+MAX_UPLOAD_BODY_BYTES = 17 * 1024 * 1024
+
+
+def _peer_is_trusted(request: Request) -> bool:
+    """Return true when this peer may set the forwarded client headers."""
+    settings = getattr(request.app.state, "settings", None)
+    if settings is not None and getattr(settings, "trusted_proxy", False):
+        return True
+    host = request.client.host if request.client else ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_private
 
 
 def client_ip(request: Request) -> str:
+    """Return the caller IP, trusting a forwarded header only from a proxy.
+
+    A direct public client cannot choose its own audit IP or move its login
+    failures into another bucket by sending ``X-Forwarded-For``.
+    """
     forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
+    if forwarded and _peer_is_trusted(request):
         return forwarded.split(",")[0].strip()
     return request.client.host if request.client else ""
 
@@ -68,10 +93,10 @@ READ_ONLY_DETAIL = "This session is read-only. Use the desktop panel to make cha
 CSP = (
     "default-src 'self'; "
     "script-src 'self'; "
-    "style-src 'self'; "
+    "style-src 'self' https://fonts.googleapis.com; "
     "img-src 'self' data:; "
     "connect-src 'self'; "
-    "font-src 'self'; "
+    "font-src 'self' https://fonts.gstatic.com; "
     "frame-ancestors 'none'; "
     "base-uri 'self'; "
     "form-action 'self'"
@@ -86,13 +111,15 @@ def is_https(request: Request) -> bool:
     return forwarded.split(",")[0].strip().lower() == "https"
 
 
-def add_security_headers(response: Response, *, https: bool) -> Response:
+def add_security_headers(response: Response, *, https: bool, path: str = "") -> Response:
     """Add the headers that every response must carry."""
     response.headers["Content-Security-Policy"] = CSP
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    if path.startswith(("/api", "/m/api")):
+        response.headers["Cache-Control"] = "no-store"
     if https:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -103,7 +130,78 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
-        return add_security_headers(response, https=is_https(request))
+        return add_security_headers(
+            response, https=is_https(request), path=request.url.path
+        )
+
+
+class BodySizeLimitMiddleware:
+    """Refuse a request body that is larger than its route allows.
+
+    JSON calls are capped at 1 MiB. An agent upload chunk is capped at 17 MiB,
+    which is one MiB above the 16 MiB chunk that the upload service accepts.
+    The check runs before the route reads the body, so a large body cannot
+    exhaust memory.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("method") in SAFE_METHODS:
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        limit = (
+            MAX_UPLOAD_BODY_BYTES
+            if path.startswith(AGENT_UPLOAD_PREFIX)
+            else MAX_JSON_BODY_BYTES
+        )
+        declared: int | None = None
+        for name, value in scope.get("headers", []):
+            if name == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    declared = None
+                break
+        if declared is not None and declared > limit:
+            await self._reject(scope, receive, send)
+            return
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            body = message.get("body", b"")
+            total += len(body)
+            if total > limit:
+                await self._reject(scope, receive, send)
+                return
+            chunks.append(body)
+            if not message.get("more_body", False):
+                break
+        payload = b"".join(chunks)
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if replayed:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            replayed = True
+            return {"type": "http.request", "body": payload, "more_body": False}
+
+        await self.app(scope, replay, send)
+
+    @staticmethod
+    async def _reject(scope, receive, send) -> None:
+        response = JSONResponse(
+            status_code=413, content={"detail": "The request body is too large."}
+        )
+        await response(scope, receive, send)
 
 
 class AuthGuardMiddleware(BaseHTTPMiddleware):
@@ -169,11 +267,15 @@ class AuthGuardMiddleware(BaseHTTPMiddleware):
 
 
 __all__ = [
+    "AGENT_UPLOAD_PREFIX",
     "COOKIE_NAME",
     "CSP",
+    "MAX_JSON_BODY_BYTES",
+    "MAX_UPLOAD_BODY_BYTES",
     "MOBILE_WRITE_ALLOWED",
     "READ_ONLY_DETAIL",
     "AuthGuardMiddleware",
+    "BodySizeLimitMiddleware",
     "SecurityHeadersMiddleware",
     "add_security_headers",
     "client_ip",

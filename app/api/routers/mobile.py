@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 from app.api.deps import get_session
 from app.models import AlertDelivery, BackupJob, BackupRun, Destination, Server
 from app.services.alerts import TITLES
+from app.services.audit import actor_from_request, record_audit
 from app.services.push import (
     active_subscriptions,
     get_runtime_push,
@@ -370,6 +371,16 @@ def push_subscribe(
         endpoint=payload.endpoint,
         p256dh=payload.p256dh,
         auth=payload.auth,
+    )
+    record_audit(
+        session,
+        action="update",
+        entity_type="push subscription",
+        entity_id=row.id,
+        entity_name=payload.device or "phone",
+        field_name="endpoint",
+        new_value="set",
+        actor=actor_from_request(request),
     )
     return {"ok": True, "id": row.id, "active": not row.disabled}
 

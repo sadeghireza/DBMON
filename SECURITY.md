@@ -19,9 +19,13 @@ addresses and non-example LDAP or SMTP host names.
 
 ## Credential handling
 
-- `DBMON_SECRET_KEY` is read from the environment. It encrypts credentials
-  before they are stored in the `secrets` table.
+- `DBMON_FIELD_KEY` is read from the environment. It encrypts credentials
+  before they are stored in the `secrets` table, and a key id is recorded
+  beside every ciphertext. The legacy `DBMON_SECRET_KEY` name still works.
 - Clear-text passwords exist only in memory for the duration of one command.
+- Rotate with `DBMON_FIELD_KEY_OLD`, a new `DBMON_FIELD_KEY` and
+  `dbmon secrets rotate`. The full model is in
+  [docs/SECURITY.md](docs/SECURITY.md).
 - Passwords are passed to `pg_dump` through `PGPASSWORD`, never through
   command arguments.
 - The API does not return credential references or secret values.

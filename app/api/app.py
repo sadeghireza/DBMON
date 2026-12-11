@@ -32,7 +32,11 @@ from app.api.routers import (
     sqlserver_support,
     stats,
 )
-from app.api.security import AuthGuardMiddleware, SecurityHeadersMiddleware
+from app.api.security import (
+    AuthGuardMiddleware,
+    BodySizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.config import Settings, field_key, get_settings
 from app.db import create_db_engine, create_tables
 from app.services.push import push_config_from_settings, set_runtime_push
@@ -41,6 +45,7 @@ from app.services.secrets import set_runtime_cipher
 WEB_ROOT = Path(__file__).resolve().parents[2] / "web"
 MOBILE_PUBLIC = WEB_ROOT / "public" / "m"
 MOBILE_BUILD = WEB_ROOT / "dist" / "m"
+PANEL_BUILD = WEB_ROOT / "dist"
 PWA_FILES = {
     "manifest.webmanifest": "application/manifest+json",
     "sw.js": "text/javascript",
@@ -70,6 +75,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     )
     app.state.settings = config
     app.state.engine = db_engine
+    app.add_middleware(BodySizeLimitMiddleware)
     app.add_middleware(AuthGuardMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(auth.router)
@@ -112,6 +118,11 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     # The phone app is built by the same Vite build into web/dist/m.
     app.mount("/m", StaticFiles(directory=MOBILE_BUILD, html=True, check_dir=False), name="m")
+    # Serve the panel from the same process when the build is present, so the
+    # panel HTML also carries the security headers. A reverse proxy that
+    # already serves web/dist still wins, because it answers before the API.
+    if PANEL_BUILD.is_dir():
+        app.mount("/", StaticFiles(directory=PANEL_BUILD, html=True, check_dir=False), name="panel")
     return app
 
 

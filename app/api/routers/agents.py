@@ -17,7 +17,7 @@ from app.schemas import (
     AgentRead,
 )
 from app.services.agents import certificate_ok, create_agent, normalize_fingerprint, revoke_agent
-from app.services.audit import actor_from_request, audit_changes, model_values
+from app.services.audit import actor_from_request, audit_changes, model_values, record_audit
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -140,6 +140,7 @@ def control_run(
     run_id: int,
     payload: AgentControl,
     agent_id: int,
+    request: Request,
     session: Session = Depends(get_session),
 ):
     """Ask an agent to stop or kill one of its runs at the next safe point."""
@@ -152,7 +153,20 @@ def control_run(
     job = session.get(BackupJob, run.job_id)
     if job is None or job.agent_id != agent.id:
         raise HTTPException(status_code=404, detail="Run not found for this agent.")
+    before = run.stop_requested
     run.stop_requested = payload.action
     session.add(run)
     session.commit()
+    if before != run.stop_requested:
+        record_audit(
+            session,
+            action="control",
+            entity_type="run",
+            entity_id=run.id,
+            entity_name=f"run:{run.id}",
+            field_name="stop_requested",
+            old_value=before or None,
+            new_value=run.stop_requested,
+            actor=actor_from_request(request),
+        )
     return to_read(session, agent)

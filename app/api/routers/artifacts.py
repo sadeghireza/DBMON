@@ -13,6 +13,7 @@ from app.config import Settings
 from app.models import BackupJob, BackupRun, utcnow
 from app.schemas import ArtifactRead, HoldUpdate
 from app.services.audit import actor_from_request, record_audit
+from app.services.retention import local_storage_root
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -104,14 +105,32 @@ def set_hold(
 
 @router.get("/{run_id}/download")
 def download_artifact(run_id: int, session: Session = Depends(get_session)):
-    """Download the local artifact for one run."""
+    """Download the local artifact for one run.
+
+    The stored path may come from an agent report, so it is only served when
+    it resolves inside the job's own local storage folder. No other file on
+    the host can be read through this route.
+    """
     run = session.get(BackupRun, run_id)
     if run is None or not run.artifact_path:
         raise HTTPException(status_code=404, detail="Artifact not found.")
+    job = session.get(BackupJob, run.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Artifact not found.")
+    root = local_storage_root(job.storage_target)
+    if root is None:
+        raise HTTPException(
+            status_code=404, detail="Only a local artifact can be downloaded."
+        )
     path = Path(run.artifact_path)
-    if not path.is_file():
+    try:
+        resolved = path.resolve()
+        resolved.relative_to(root)
+    except (OSError, ValueError):
+        raise HTTPException(status_code=404, detail="Artifact not found.") from None
+    if not resolved.is_file():
         raise HTTPException(status_code=404, detail="The artifact is not on this server.")
-    return FileResponse(path, filename=path.name)
+    return FileResponse(resolved, filename=resolved.name)
 
 
 __all__ = ["router", "to_read"]

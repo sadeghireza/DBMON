@@ -196,8 +196,9 @@ curl http://127.0.0.1:8000/api/servers
 curl http://127.0.0.1:8000/api/runs
 ```
 
-The API is read-only in this piece and has no login. Keep it on localhost or
-behind an authenticated proxy.
+Every API call except health, login and the agent pairing call needs a live
+session and a CSRF token. Keep the API on localhost and put one TLS reverse
+proxy in front. See [the security model](docs/SECURITY.md).
 
 ## Panel
 

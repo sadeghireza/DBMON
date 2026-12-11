@@ -10,6 +10,7 @@ EnvironmentFile=/opt/dbmon-agent/agent.env
 ExecStart=/opt/dbmon-agent/.venv/bin/dbmon agent run
 Restart=always
 RestartSec=15
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

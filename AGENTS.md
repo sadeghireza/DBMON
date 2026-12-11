@@ -49,7 +49,7 @@ This is a public repository.
 - Never commit a password, token, key, `.env` file or customer data.
 - Never commit a real host name, IP address, database name or backup file.
 - Use `example.com` and `127.0.0.1` in examples and tests.
-- Credentials are encrypted with `DBMON_SECRET_KEY` and stored in `secrets`.
+- Credentials are encrypted with `DBMON_FIELD_KEY` and stored in `secrets`.
 - Run `python scripts/check_repo_hygiene.py` to check the tree.
 
 ## Tests

@@ -9,7 +9,7 @@ pip install -e ".[dev]"
 cp .env.example .env
 ```
 
-Generate a key for `DBMON_SECRET_KEY`:
+Generate a key for `DBMON_FIELD_KEY`:
 
 ```bash
 python -c "from app.services.secrets import SecretCipher; print(SecretCipher.generate_key())"

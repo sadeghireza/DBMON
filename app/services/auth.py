@@ -29,6 +29,9 @@ RATE_LIMIT_WINDOW_MINUTES = 15
 TOTP_STEP_SECONDS = 30
 
 _hasher = PasswordHasher()
+# Verified for an unknown user name, so the answer time does not reveal whether
+# the account exists. The value is never a valid login password.
+DUMMY_PASSWORD_HASH = _hasher.hash("dbmon-dummy-password-not-used")
 
 
 class AuthError(DbmonError):
@@ -62,6 +65,14 @@ def create_admin(session: Session, username: str, password: str) -> AdminUser:
     session.commit()
     session.refresh(row)
     return row
+
+
+def verify_login_password(admin: AdminUser | None, password: str) -> bool:
+    """Check a login password, also when the user name is unknown."""
+    if admin is None:
+        verify_password(DUMMY_PASSWORD_HASH, password)
+        return False
+    return verify_password(admin.password_hash, password)
 
 
 def find_admin(session: Session, username: str) -> AdminUser | None:
@@ -308,6 +319,8 @@ __all__ = [
     "totp_secret_for",
     "totp_uri",
     "touch_session",
+    "DUMMY_PASSWORD_HASH",
+    "verify_login_password",
     "verify_password",
     "verify_totp",
 ]

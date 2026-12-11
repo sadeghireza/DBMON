@@ -12,6 +12,7 @@ from sqlmodel import Session, select
 
 from app.api.deps import get_app_settings, get_session
 from app.api.security import COOKIE_NAME, is_https
+from app.api.security import client_ip as security_client_ip
 from app.config import Settings
 from app.models import AdminUser
 from app.services.audit import AuditActor, record_audit
@@ -23,7 +24,7 @@ from app.services.auth import (
     find_session,
     record_attempt,
     revoke_session,
-    verify_password,
+    verify_login_password,
     verify_totp,
 )
 
@@ -52,11 +53,8 @@ class SessionResponse(BaseModel):
 
 
 def client_ip(request: Request) -> str:
-    """Return the caller IP, honouring one trusted reverse proxy."""
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else ""
+    """Return the caller IP. A forwarded header is used only from a proxy."""
+    return security_client_ip(request)
 
 
 def error(status_code: int, message: str, *, retry_after: int | None = None) -> JSONResponse:
@@ -110,7 +108,7 @@ def login(
         )
 
     admin = find_admin(session, username)
-    if admin is None or not verify_password(admin.password_hash, payload.password):
+    if not verify_login_password(admin, payload.password):
         record_attempt(session, username=username, ip=ip, success=False)
         record_audit(
             session,

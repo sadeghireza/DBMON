@@ -10,6 +10,7 @@ EnvironmentFile=/etc/dbmon/dbmon.env
 ExecStart=/opt/dbmon/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=5
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

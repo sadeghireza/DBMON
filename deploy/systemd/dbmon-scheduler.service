@@ -10,6 +10,7 @@ EnvironmentFile=/opt/dbmon/.env
 ExecStart=/opt/dbmon/.venv/bin/dbmon scheduler run
 Restart=always
 RestartSec=10
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
