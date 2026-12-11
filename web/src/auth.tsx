@@ -40,10 +40,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: Session) => 
   return (
     <main className="login-page">
       <section className="login-intro" aria-labelledby="login-intro-title" dir="rtl" lang="fa">
-        <p className="login-intro__eyebrow">
-          <span className="login-intro__mark">DBMON</span>
-          <span className="login-intro__eyebrow-text">DATABASE BACKUP AND MONITORING</span>
-        </p>
+        <p className="login-intro__eyebrow">پنل DBMON — پشتیبان‌گیری و پایش پایگاه‌داده</p>
         <h2 className="login-intro__title" id="login-intro-title">
           پشتیبان‌گیری و پایش پایگاه‌داده
         </h2>

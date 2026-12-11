@@ -33,6 +33,14 @@ def test_login_markup_has_two_panels_and_three_points() -> None:
     for item, text in zip(items, expected, strict=True):
         assert flat(item) == flat(text)
 
+    eyebrow = re.search(r'<p className="login-intro__eyebrow">(.*?)</p>', source, re.S)
+    assert eyebrow is not None
+    assert "پنل DBMON" in eyebrow.group(1)
+    # Every intro line starts with a Persian word, never Latin text.
+    assert re.match(r"^[\u0600-\u06FF]", eyebrow.group(1).strip())
+    for item in items:
+        assert re.match(r"^[\u0600-\u06FF]", item.strip()), item
+
     for line in (
         "پشتیبان‌گیری و پایش پایگاه‌داده",
         "نسخهٔ پشتیبان بگیرید، بازیابی را آزمایش کنید و وضعیت هر پایگاه‌داده را یکجا ببینید.",
