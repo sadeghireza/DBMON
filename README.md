@@ -7,7 +7,7 @@ This repository contains the skeleton, the domain core, the PostgreSQL backup
 path, the Oracle Data Pump path, local storage with SHA-256 manifests, the
 CLI, the API, a time-zone aware scheduler daemon, job locks, catch-up,
 daily/weekly/monthly retention, audit rows, the panel, the phone app and the
-test suite. SQL Server and MongoDB are later pieces.
+test suite and the SQL Server path. MongoDB is a later piece.
 
 ## Features
 
@@ -35,6 +35,11 @@ test suite. SQL Server and MongoDB are later pieces.
   a restore test into a throwaway schema on a separate test server, and a
   compatibility table in the panel and in `docs/ORACLE.md`. 11g and 12c are
   read-only best effort.
+- SQL Server 2016 to 2022 backup through `sqlcmd`: full, differential and
+  transaction log, with `CHECKSUM`, compression where the edition allows it,
+  `STATS = 10` progress and a `RESTORE VERIFYONLY` result in the run record.
+  The job names its backup folder on the server and DBMON checks it first.
+  See `docs/SQLSERVER.md`.
 - SFTP and S3 destinations with the same storage interface.
 
 ## Layout
@@ -241,6 +246,8 @@ optional `DBMON_TEST_PG_VERSION`; otherwise that test skips.
 - [Agent rules](AGENTS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Runbook](docs/RUNBOOK.md)
+- [Oracle support](docs/ORACLE.md)
+- [SQL Server support](docs/SQLSERVER.md)
 - [Adding a database engine](docs/ADDING_AN_ENGINE.md)
 - [Contributing](CONTRIBUTING.md)
 - [ADR 0001: no Django](docs/decisions/0001-no-django.md)

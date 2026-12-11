@@ -14,6 +14,7 @@ class Engine(StrEnum):
 
     POSTGRESQL = "postgresql"
     ORACLE = "oracle"
+    SQLSERVER = "sqlserver"
 
 
 class RunStatus(StrEnum):

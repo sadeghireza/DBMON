@@ -94,6 +94,33 @@ class NotConfiguredError(DbmonError):
     code = "not_configured"
 
 
+class SqlcmdMissing(DbmonError):
+    """The sqlcmd client is not on this host."""
+
+    code = "sqlcmd_missing"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The SQL Server client 'sqlcmd' was not found. DBMON looked for the "
+            "binary named 'sqlcmd' on PATH. Install the SQL Server command-line "
+            "tools and set DBMON_MSSQL_SQLCMD_PATH to the exact path of 'sqlcmd'."
+        )
+
+
+class SqlServerFailed(DbmonError):
+    """sqlcmd or a T-SQL statement failed. The message is redacted."""
+
+    code = "sqlserver_failed"
+
+    def __init__(self, exit_code: int, detail: str) -> None:
+        self.exit_code = exit_code
+        self.detail = detail
+        super().__init__(
+            f"sqlcmd failed with exit code {exit_code}: {detail}" if detail
+            else f"sqlcmd failed with exit code {exit_code}."
+        )
+
+
 class OracleClientMissing(DbmonError):
     """An Oracle client binary or driver is not on this host."""
 

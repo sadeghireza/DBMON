@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     command_timeout_seconds: int = 3600
     min_artifact_bytes: int = 1024
     pg_sslmode: str | None = None
+    mssql_sqlcmd_path: str = ""
+    mssql_local_root: str = ""
+    mssql_min_free_mb: int = 512
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     log_level: str = "INFO"

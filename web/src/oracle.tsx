@@ -1,17 +1,94 @@
 import { useEffect, useState } from "react";
-import { fetchOracleCompatibility, type OracleCompatibilityRow } from "./api";
+import {
+  fetchOracleCompatibility,
+  fetchSqlServerCompatibility,
+  type OracleCompatibilityRow,
+  type SqlServerCompatibilityRow,
+} from "./api";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function Pill({ support }: { support: string }) {
+  const ok = support === "supported";
+  return (
+    <span className={ok ? "pill ok" : "pill warn"}>
+      {ok ? "backup and restore" : support === "read-only" ? "read-only" : "not in the table"}
+    </span>
+  );
+}
+
+function OracleTable({ rows }: { rows: OracleCompatibilityRow[] }) {
+  return (
+    <ul className="rows">
+      {rows.map((row) => (
+        <li key={row.family} className="row">
+          <div className="row-main">
+            <div className="row-title">
+              <strong>{row.label}</strong>
+              <Pill support={row.support} />
+            </div>
+            <p className="row-meta">
+              <strong>Data Pump client:</strong> {row.datapump_client}
+            </p>
+            <p className="row-meta">
+              <strong>Least privileges:</strong> {row.min_privileges.join("; ")}
+            </p>
+            <p className="row-meta">
+              <strong>Not supported:</strong> {row.not_supported.join("; ")}
+            </p>
+            {row.dump_parameters.length > 0 && (
+              <p className="row-meta mono">expdp parameters: {row.dump_parameters.join(", ")}</p>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SqlServerTable({ rows }: { rows: SqlServerCompatibilityRow[] }) {
+  return (
+    <ul className="rows">
+      {rows.map((row) => (
+        <li key={row.family} className="row">
+          <div className="row-main">
+            <div className="row-title">
+              <strong>{row.label}</strong>
+              <Pill support={row.support} />
+            </div>
+            <p className="row-meta">
+              <strong>sqlcmd client:</strong> {row.sqlcmd_client}
+            </p>
+            <p className="row-meta">
+              <strong>Backup kinds:</strong>{" "}
+              {row.backup_kinds.length > 0 ? row.backup_kinds.join("; ") : "none"}
+            </p>
+            <p className="row-meta">
+              <strong>Least privileges:</strong> {row.min_privileges.join("; ")}
+            </p>
+            <p className="row-meta">
+              <strong>Not supported:</strong> {row.not_supported.join("; ")}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function OracleSupportView() {
-  const [rows, setRows] = useState<OracleCompatibilityRow[]>([]);
+  const [oracle, setOracle] = useState<OracleCompatibilityRow[]>([]);
+  const [mssql, setMssql] = useState<SqlServerCompatibilityRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchOracleCompatibility()
-      .then(setRows)
+      .then(setOracle)
+      .catch((reason: unknown) => setError(messageOf(reason)));
+    fetchSqlServerCompatibility()
+      .then(setMssql)
       .catch((reason: unknown) => setError(messageOf(reason)));
   }, []);
 
@@ -28,37 +105,26 @@ export function OracleSupportView() {
           on the server.
         </p>
         {error && <p className="error">{error}</p>}
-        {rows.length === 0 && !error ? (
+        {oracle.length === 0 && !error ? (
           <p className="empty">Loading the compatibility table…</p>
         ) : (
-          <ul className="rows">
-            {rows.map((row) => (
-              <li key={row.family} className="row">
-                <div className="row-main">
-                  <div className="row-title">
-                    <strong>{row.label}</strong>
-                    <span className={row.support === "supported" ? "pill ok" : "pill warn"}>
-                      {row.support === "supported" ? "backup and restore" : "read-only"}
-                    </span>
-                  </div>
-                  <p className="row-meta">
-                    <strong>Data Pump client:</strong> {row.datapump_client}
-                  </p>
-                  <p className="row-meta">
-                    <strong>Least privileges:</strong> {row.min_privileges.join("; ")}
-                  </p>
-                  <p className="row-meta">
-                    <strong>Not supported:</strong> {row.not_supported.join("; ")}
-                  </p>
-                  {row.dump_parameters.length > 0 && (
-                    <p className="row-meta mono">
-                      expdp parameters: {row.dump_parameters.join(", ")}
-                    </p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <OracleTable rows={oracle} />
+        )}
+      </section>
+      <section className="panel">
+        <div className="panel-head">
+          <h3>SQL Server compatibility</h3>
+          <span className="pill quiet">read-only page</span>
+        </div>
+        <p className="panel-hint">
+          Every SQL Server family DBMON knows, the sqlcmd client to install, the least privilege
+          set and what is not supported. Full, differential and transaction log backups use
+          BACKUP DATABASE and BACKUP LOG, and each file is checked with RESTORE VERIFYONLY.
+        </p>
+        {mssql.length === 0 && !error ? (
+          <p className="empty">Loading the compatibility table…</p>
+        ) : (
+          <SqlServerTable rows={mssql} />
         )}
       </section>
     </div>

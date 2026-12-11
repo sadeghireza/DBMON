@@ -35,7 +35,24 @@ def chain_problem(session: Session, job: BackupJob) -> str | None:
     ).first()
     if run is None:
         return f"Parent full job {parent.name} has no successful run yet."
+    if engine == "sqlserver" and job.backup_kind == "transaction_log":
+        return _log_chain_problem(session, job)
     return None
+
+
+def _log_chain_problem(session: Session, job: BackupJob) -> str | None:
+    """A SQL Server log chain breaks when the last log backup failed."""
+    latest = session.exec(
+        select(BackupRun)
+        .where(BackupRun.job_id == job.id)
+        .order_by(BackupRun.started_at.desc())
+    ).first()
+    if latest is None or latest.status in SUCCESS:
+        return None
+    return (
+        f"The log chain is broken: the last log backup of {job.name} is "
+        f"{latest.status}. Run a full backup first."
+    )
 
 
 def parent_for(session: Session, job: BackupJob) -> BackupJob | None:

@@ -10,6 +10,7 @@ from app.adapters.base import EngineAdapter, StorageAdapter
 from app.adapters.oracle import OracleAdapter
 from app.adapters.postgres import PostgresAdapter
 from app.adapters.process import SubprocessCommandRunner
+from app.adapters.sqlserver import SqlServerAdapter
 from app.adapters.storage.factory import build_storage
 from app.config import Settings
 from app.core.domain import (
@@ -65,6 +66,17 @@ def build_adapter(server: Server, settings: Settings) -> EngineAdapter:
             command_timeout_seconds=settings.command_timeout_seconds,
             min_artifact_bytes=settings.min_artifact_bytes,
         )
+    if server.engine == Engine.SQLSERVER.value:
+        mssql = {
+            "command_timeout_seconds": settings.command_timeout_seconds,
+            "min_artifact_bytes": settings.min_artifact_bytes,
+            "local_root": settings.mssql_local_root,
+            "min_free_bytes": settings.mssql_min_free_mb * 1024 * 1024,
+        }
+        sqlcmd = server.tool_path or settings.mssql_sqlcmd_path
+        if sqlcmd:
+            return SqlServerAdapter(runner, sqlcmd, version=server.version, **mssql)
+        return SqlServerAdapter.for_version(runner, server.version, **mssql)
     raise DbmonError(f"Unsupported engine: {server.engine}")
 
 

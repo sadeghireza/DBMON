@@ -27,6 +27,7 @@ from app.api.routers import (
     push_settings,
     runs,
     servers,
+    sqlserver_support,
     stats,
 )
 from app.api.security import AuthGuardMiddleware, SecurityHeadersMiddleware
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(mobile.router)
     app.include_router(push_settings.router)
     app.include_router(oracle_support.router)
+    app.include_router(sqlserver_support.router)
 
     @app.get("/m/manifest.webmanifest", include_in_schema=False)
     def mobile_manifest() -> FileResponse:

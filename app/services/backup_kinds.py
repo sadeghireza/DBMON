@@ -84,11 +84,46 @@ ORACLE_KINDS = (
 )
 
 
+SQLSERVER_KINDS = (
+    BackupKind(
+        key="full",
+        label="Full backup",
+        description=(
+            "BACKUP DATABASE with CHECKSUM. One file that holds the whole "
+            "database. A full backup closes every older differential and log "
+            "chain, so the chain starts again here."
+        ),
+    ),
+    BackupKind(
+        key="differential",
+        label="Differential backup",
+        description=(
+            "BACKUP DATABASE ... WITH DIFFERENTIAL. Every page that changed "
+            "since the last full backup. It needs a full backup as its parent, "
+            "and the chain closes at the next full backup."
+        ),
+        requires_full=True,
+    ),
+    BackupKind(
+        key="transaction_log",
+        label="Transaction log backup",
+        description=(
+            "BACKUP LOG with CHECKSUM. Every log record since the last log "
+            "backup. It needs a full backup and a full recovery model, and the "
+            "log chain must stay unbroken: no log backup may be skipped."
+        ),
+        requires_full=True,
+    ),
+)
+
+
 def kinds_for_engine(engine: str) -> tuple[BackupKind, ...]:
     if engine == "postgresql":
         return POSTGRES_KINDS
     if engine == "oracle":
         return ORACLE_KINDS
+    if engine == "sqlserver":
+        return SQLSERVER_KINDS
     return ()
 
 
@@ -96,4 +131,11 @@ def kind_for(engine: str, key: str) -> BackupKind | None:
     return next((item for item in kinds_for_engine(engine) if item.key == key), None)
 
 
-__all__ = ["BackupKind", "ORACLE_KINDS", "POSTGRES_KINDS", "kind_for", "kinds_for_engine"]
+__all__ = [
+    "BackupKind",
+    "ORACLE_KINDS",
+    "POSTGRES_KINDS",
+    "SQLSERVER_KINDS",
+    "kind_for",
+    "kinds_for_engine",
+]

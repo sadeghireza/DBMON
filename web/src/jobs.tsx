@@ -33,6 +33,12 @@ import { StatusChip } from "./ui";
 
 type Editor<T> = { mode: "closed" } | { mode: "new" } | { mode: "edit"; row: T };
 
+const SQLSERVER_CHAIN_NOTES: Record<string, string> = {
+  full: "Starts a new chain. A later differential or log backup can point at this full backup.",
+  differential: "Needs a full backup on the same server. The chain closes at the next full backup.",
+  transaction_log: "Needs a full backup and an unbroken log chain. Do not skip a log backup.",
+};
+
 const STEPS = [
   "Database target",
   "Backup kind",
@@ -516,7 +522,7 @@ function JobEditor({
           <Field label="Database" hint="From the selected server." wide>
             <input className="mono" value={selectedServer?.database ?? ""} readOnly />
           </Field>
-          {(engine === "oracle" || engine === "postgresql") && (
+          {(engine === "oracle" || engine === "postgresql" || engine === "sqlserver") && (
             <div className="field wide">
               <p className="row-meta">
                 <strong>Backup location on the target server</strong>
@@ -528,6 +534,48 @@ function JobEditor({
               <Field
                 label="Oracle DIRECTORY object"
                 hint="Required. The Oracle DIRECTORY that holds the dump files for this job."
+                error={field("oracle_directory")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_directory}
+                  onChange={(event) => set("oracle_directory", event.target.value)}
+                />
+              </Field>
+              <Field
+                label="File-name prefix"
+                hint="Optional. A short prefix before the timestamp, for example nightly."
+                error={field("oracle_file_prefix")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_file_prefix}
+                  onChange={(event) => set("oracle_file_prefix", event.target.value)}
+                />
+              </Field>
+              <div className="field wide">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={checking || !form.server_id}
+                  onClick={() => void runLocationCheck()}
+                >
+                  {checking ? "Checking…" : "Check location"}
+                </button>
+                {location && (
+                  <p className={location.ok ? "probe ok" : "probe bad"}>
+                    <span className="dot" />
+                    <span>{location.message}</span>
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+          {engine === "sqlserver" && (
+            <>
+              <Field
+                label="Backup folder on the server"
+                hint="Required. For example D:\\Backups\\DBMON on the SQL Server."
                 error={field("oracle_directory")}
               >
                 <input
@@ -607,7 +655,10 @@ function JobEditor({
                 </span>
                 <span className="row-sub">{item.description}</span>
                 <span className="row-sub">
-                  {item.requires_full ? "Needs a successful full backup." : "Starts a new chain."}
+                  {(engine === "sqlserver" && SQLSERVER_CHAIN_NOTES[item.key]) ||
+                    (item.requires_full
+                      ? "Needs a successful full backup."
+                      : "Starts a new chain.")}
                 </span>
               </button>
             ))}
@@ -675,7 +726,7 @@ function JobEditor({
               </Field>
             </>
           )}
-          {engine !== "oracle" && (form.backup_kind === "full" || form.backup_kind === "directory") && (
+          {engine === "postgresql" && (form.backup_kind === "full" || form.backup_kind === "directory") && (
             <>
               {form.backup_kind === "full" && (
                 <Field label="Format" hint="Directory format uses parallel workers.">
@@ -706,7 +757,7 @@ function JobEditor({
               </Field>
             </>
           )}
-          {engine !== "oracle" && form.backup_kind === "schema" && (
+          {engine === "postgresql" && form.backup_kind === "schema" && (
             <Field label="Schema only" wide>
               <input type="checkbox" checked readOnly />
             </Field>

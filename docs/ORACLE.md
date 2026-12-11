@@ -69,7 +69,8 @@ points to. Each client server can therefore keep its own path.
   in the job always wins.
 - **PostgreSQL**: the job form shows no such field, because `pg_dump` streams
 the dump to DBMON storage. No path is needed on the database server.
-- **SQL Server**: the section is left out until that adapter arrives.
+- **SQL Server**: the same section holds a folder on the server instead of a
+  DIRECTORY object. See `docs/SQLSERVER.md`.
 
 ### Check location
 

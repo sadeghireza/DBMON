@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
 from app.adapters.base import NO_LOCATION_MESSAGE
+from app.adapters.sqlserver_location import normalize_folder
 from app.adapters.storage.factory import build_storage
 from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error, field_errors
@@ -201,8 +202,20 @@ def _validate(
             errors["oracle_directory"] = (
                 "Use letters, digits, underscores, dollar signs and hash signs only."
             )
-    elif directory and server is not None and server.engine != "oracle":
-        errors["oracle_directory"] = "Only an Oracle job has an Oracle DIRECTORY."
+    elif server is not None and server.engine == "sqlserver":
+        if not directory:
+            errors["oracle_directory"] = (
+                "A SQL Server job needs the backup folder on the server, for example "
+                "D:\\Backups\\DBMON."
+            )
+        else:
+            _, problem = normalize_folder(directory)
+            if problem:
+                errors["oracle_directory"] = problem
+    elif directory and server is not None:
+        errors["oracle_directory"] = (
+            "Only an Oracle or SQL Server job has a backup folder on the server."
+        )
     if prefix and not ORACLE_PREFIX_PATTERN.match(prefix):
         errors["oracle_file_prefix"] = (
             "Use letters, digits, dot, dash and underscore only, up to 64 characters."
@@ -257,7 +270,7 @@ def _apply(row: BackupJob, payload: JobCreate | JobUpdate) -> None:
     row.remote_keep_yearly = payload.remote_keep_yearly
     row.oracle_remap_schema = (payload.oracle_remap_schema or "").strip() or None
     row.oracle_remap_tablespace = (payload.oracle_remap_tablespace or "").strip() or None
-    row.oracle_directory = (payload.oracle_directory or "").strip().upper() or None
+    row.oracle_directory = (payload.oracle_directory or "").strip() or None
     row.oracle_file_prefix = (payload.oracle_file_prefix or "").strip() or None
     row.enabled = payload.enabled
 
@@ -369,7 +382,7 @@ def check_location(
         return LocationCheckRead(
             ok=False, message="Choose a registered server, so the check has a target."
         )
-    if server.engine != Engine.ORACLE.value:
+    if server.engine == Engine.POSTGRESQL.value:
         return LocationCheckRead(ok=True, message=NO_LOCATION_MESSAGE)
     if server.credential_ref is None:
         return LocationCheckRead(

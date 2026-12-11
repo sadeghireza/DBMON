@@ -168,6 +168,20 @@ def run_restore_test(
             moment=moment,
             sender=sender,
         )
+    if server.engine is Engine.SQLSERVER:
+        return _sqlserver_test(
+            session=session,
+            run=run,
+            job=job,
+            execution=execution,
+            manifest=manifest,
+            source=source,
+            settings=settings,
+            storage=storage,
+            remote=remote,
+            moment=moment,
+            sender=sender,
+        )
     if not hasattr(adapter, "fingerprint") or not hasattr(adapter, "psql_run"):
         return _refuse(session, run, job, moment, "restore tests need PostgreSQL with psql")
     if server.engine is not Engine.POSTGRESQL:
@@ -343,6 +357,81 @@ def _oracle_test(
                     tables_checked=result.tables_checked,
                     problems=result.problems,
                 )
+    _save(session, run, job, manifest, result, moment, storage, remote, sender)
+    return result
+
+
+def _sqlserver_test(
+    *,
+    session: Session,
+    run: BackupRun,
+    job: BackupJob,
+    execution: JobExecution,
+    manifest: ArtifactManifest,
+    source: SourceFingerprint,
+    settings,
+    storage: StorageAdapter,
+    remote: StorageAdapter | None,
+    moment: datetime,
+    sender,
+) -> RestoreTestResult:
+    """Restore the newest backup to a scratch database on the same server."""
+    from dataclasses import replace as replace_dataclass
+
+    adapter = execution.adapter
+    server = execution.server
+    credential = execution.credential
+    if not hasattr(adapter, "restore") or not hasattr(adapter, "drop_scratch_database"):
+        return _refuse(session, run, job, moment, "restore tests need the SQL Server adapter")
+    folder = (job.oracle_directory or "").strip()
+    if not folder:
+        return _refuse(
+            session,
+            run,
+            job,
+            moment,
+            "the job has no backup folder on the SQL Server, so set it first",
+        )
+    adapter.restore_folder = folder
+    if run.artifact_path is None:
+        return _refuse(session, run, job, moment, "the run has no artifact")
+    name = Path(run.artifact_path).name
+    scratch = new_scratch_name()
+    result: RestoreTestResult
+    try:
+        artifact = storage.get(name, Path(settings.workdir) / "restore-test" / name)
+        target = replace_dataclass(server, database=scratch, is_scratch=True)
+        adapter.restore(artifact, target, credential)
+        restored = adapter.fingerprint(server, credential, database=scratch)
+        problems = compare_fingerprints(source, restored)
+        if problems:
+            result = RestoreTestResult(
+                status="failed",
+                detail=f"{len(problems)} table difference(s)",
+                tables_checked=len(source.tables),
+                problems=tuple(problems),
+            )
+        else:
+            result = RestoreTestResult(
+                status="passed",
+                detail=f"{len(source.tables)} table(s) match in database {scratch}",
+                tables_checked=len(source.tables),
+            )
+    except (DbmonError, OSError) as exc:
+        result = RestoreTestResult(status="failed", detail=f"{type(exc).__name__}: {exc}")
+    finally:
+        ok, note = adapter.drop_scratch_database(server, credential, scratch)
+        if not ok:
+            result = RestoreTestResult(
+                status="failed",
+                detail=(
+                    f"CLEANUP FAILED: the scratch database {scratch} on "
+                    f"{server.name} may still exist. {note}. Drop it by hand before "
+                    "the next run test."
+                ),
+                tables_checked=result.tables_checked,
+                problems=result.problems,
+            )
     _save(session, run, job, manifest, result, moment, storage, remote, sender)
     return result
 

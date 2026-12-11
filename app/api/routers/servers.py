@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
 from app.adapters.oracle_compat import family_for_version
+from app.adapters.sqlserver_compat import family_for_version as sqlserver_family
 from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error
 from app.config import Settings
@@ -39,6 +40,15 @@ def _compatibility(row: Server) -> dict[str, object]:
     """Return the family row that the panel shows for one server."""
     if row.engine == Engine.ORACLE.value:
         family = family_for_version(row.version)
+        return {
+            "version_family": family.family,
+            "version_label": family.label,
+            "write_support": family.write_support,
+            "unsupported": list(family.not_supported),
+            "min_privileges": list(family.min_privileges),
+        }
+    if row.engine == Engine.SQLSERVER.value:
+        family = sqlserver_family(row.version)
         return {
             "version_family": family.family,
             "version_label": family.label,
@@ -132,7 +142,11 @@ def test_server(
         )
         return TestResult(ok=False, message=message)
     detected = getattr(adapter, "detected_version", "")
-    if row.engine == Engine.ORACLE.value and detected and row.detected_version != detected:
+    if (
+        row.engine in (Engine.ORACLE.value, Engine.SQLSERVER.value)
+        and detected
+        and row.detected_version != detected
+    ):
         row.detected_version = detected
         session.add(row)
         session.commit()

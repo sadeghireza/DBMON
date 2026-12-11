@@ -211,17 +211,23 @@ function ServerEditor({
             onChange={(event) => {
               const next = event.target.value;
               set("engine", next);
+              if (next === "postgresql") {
+                if (form.version === "19c" || form.version === "2022") set("version", "16");
+                if (form.port === "1521" || form.port === "1433") set("port", "5432");
+              }
               if (next === "oracle") {
-                if (form.version === "16") set("version", "19c");
-                if (form.port === "5432") set("port", "1521");
-              } else {
-                if (form.version === "19c") set("version", "16");
-                if (form.port === "1521") set("port", "5432");
+                if (form.version === "16" || form.version === "2022") set("version", "19c");
+                if (form.port === "5432" || form.port === "1433") set("port", "1521");
+              }
+              if (next === "sqlserver") {
+                if (form.version === "16" || form.version === "19c") set("version", "2022");
+                if (form.port === "5432" || form.port === "1521") set("port", "1433");
               }
             }}
           >
             <option value="postgresql">PostgreSQL</option>
             <option value="oracle">Oracle</option>
+            <option value="sqlserver">SQL Server</option>
           </select>
         </Field>
         <Field
@@ -229,7 +235,9 @@ function ServerEditor({
           hint={
             form.engine === "oracle"
               ? "Family or release, for example 19c, 21c, 23ai or 19.3.0."
-              : "Major version, for example 16."
+              : form.engine === "sqlserver"
+                ? "Family, for example 2016, 2019 or 2022."
+                : "Major version, for example 16."
           }
           error={errors.version}
         >
@@ -270,7 +278,9 @@ function ServerEditor({
           hint={
             form.engine === "oracle"
               ? "Optional. Exact expdp path. Else set DBMON_ORACLE_HOME_<version>."
-              : "Optional. Exact pg_dump path for this version."
+              : form.engine === "sqlserver"
+                ? "Optional. Exact sqlcmd path. Else set DBMON_MSSQL_SQLCMD_PATH."
+                : "Optional. Exact pg_dump path for this version."
           }
           error={errors.tool_path}
           wide
@@ -281,17 +291,19 @@ function ServerEditor({
             onChange={(event) => set("tool_path", event.target.value)}
           />
         </Field>
-        <Field label="TLS mode" hint="Optional. For example require or verify-full." error={errors.sslmode}>
-          <select value={form.sslmode} onChange={(event) => set("sslmode", event.target.value)}>
-            <option value="">default</option>
-            <option value="disable">disable</option>
-            <option value="allow">allow</option>
-            <option value="prefer">prefer</option>
-            <option value="require">require</option>
-            <option value="verify-ca">verify-ca</option>
-            <option value="verify-full">verify-full</option>
-          </select>
-        </Field>
+        {form.engine !== "sqlserver" && (
+          <Field label="TLS mode" hint="Optional. For example require or verify-full." error={errors.sslmode}>
+            <select value={form.sslmode} onChange={(event) => set("sslmode", event.target.value)}>
+              <option value="">default</option>
+              <option value="disable">disable</option>
+              <option value="allow">allow</option>
+              <option value="prefer">prefer</option>
+              <option value="require">require</option>
+              <option value="verify-ca">verify-ca</option>
+              <option value="verify-full">verify-full</option>
+            </select>
+          </Field>
+        )}
         <Field label="Restore test target" hint="Allows approved restores onto this server.">
           <input
             type="checkbox"
@@ -400,7 +412,7 @@ export function ServersTab() {
                   {row.detected_version && (
                     <p className="row-meta mono">detected version {row.detected_version}</p>
                   )}
-                  {row.engine === "oracle" && row.unsupported.length > 0 && (
+                  {row.engine !== "postgresql" && row.unsupported.length > 0 && (
                     <p className="row-meta">Not supported: {row.unsupported.join("; ")}</p>
                   )}
                   {results[row.id] && (

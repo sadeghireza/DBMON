@@ -37,6 +37,16 @@ export interface OracleCompatibilityRow {
   dump_parameters: string[];
 }
 
+export interface SqlServerCompatibilityRow {
+  family: string;
+  label: string;
+  support: string;
+  sqlcmd_client: string;
+  min_privileges: string[];
+  not_supported: string[];
+  backup_kinds: string[];
+}
+
 export type ServerInput = Omit<
   Server,
   | "id"
@@ -653,6 +663,9 @@ export const testServer = (id: number) =>
 
 export const fetchOracleCompatibility = () =>
   request<OracleCompatibilityRow[]>("/api/oracle/compatibility");
+
+export const fetchSqlServerCompatibility = () =>
+  request<SqlServerCompatibilityRow[]>("/api/sqlserver/compatibility");
 
 export const createDestination = (input: DestinationInput) =>
   request<Destination>("/api/destinations", { method: "POST", body: body(input) });
