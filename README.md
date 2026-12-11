@@ -7,8 +7,8 @@ This repository contains the skeleton, the domain core, the PostgreSQL backup
 path, the Oracle Data Pump path, local storage with SHA-256 manifests, the
 CLI, the API, a time-zone aware scheduler daemon, job locks, catch-up,
 daily/weekly/monthly retention, audit rows, the panel, the phone app and the
-  test suite, the SQL Server path and the MySQL/MariaDB path. MongoDB is a
-later piece.
+  test suite, the SQL Server path, the MySQL/MariaDB path and the MongoDB
+path.
 
 ## Features
 
@@ -47,6 +47,11 @@ later piece.
   scratch restore test. A differential kind is refused because MySQL has none.
   The dump folder is on the DBMON host and DBMON checks it first. See
   `docs/MYSQL.md`.
+- MongoDB 4.4 to 8.0 backup through the MongoDB tools: a `mongodump` gzip
+  archive, with `--oplog` on a replica set, and an oplog window copy with the
+  start and end stamp and the term, plus a scratch restore test. A
+  differential kind is refused because MongoDB has none. The dump folder is on
+  the DBMON host and DBMON checks it first. See `docs/MONGODB.md`.
 - SFTP and S3 destinations with the same storage interface.
 
 ## Layout
@@ -256,6 +261,7 @@ optional `DBMON_TEST_PG_VERSION`; otherwise that test skips.
 - [Oracle support](docs/ORACLE.md)
 - [SQL Server support](docs/SQLSERVER.md)
 - [MySQL and MariaDB support](docs/MYSQL.md)
+- [MongoDB support](docs/MONGODB.md)
 - [Adding a database engine](docs/ADDING_AN_ENGINE.md)
 - [Contributing](CONTRIBUTING.md)
 - [ADR 0001: no Django](docs/decisions/0001-no-django.md)

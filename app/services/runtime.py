@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from sqlmodel import Session
 
 from app.adapters.base import EngineAdapter, StorageAdapter
+from app.adapters.mongo import MongoAdapter
 from app.adapters.mysql import MysqlAdapter
 from app.adapters.oracle import OracleAdapter
 from app.adapters.postgres import PostgresAdapter
@@ -97,6 +98,22 @@ def build_adapter(server: Server, settings: Settings) -> EngineAdapter:
         return MysqlAdapter.for_version(
             runner, server.version, engine=server.engine, **mysql
         )
+    if server.engine == Engine.MONGODB.value:
+        mongo = {
+            "command_timeout_seconds": settings.command_timeout_seconds,
+            "min_artifact_bytes": settings.min_artifact_bytes,
+            "min_free_bytes": settings.mongo_min_free_mb * 1024 * 1024,
+        }
+        if server.tool_path:
+            return MongoAdapter(
+                runner,
+                server.tool_path,
+                dump=settings.mongo_dump_path,
+                restore=settings.mongo_restore_path,
+                version=server.version,
+                **mongo,
+            )
+        return MongoAdapter.for_version(runner, server.version, **mongo)
     raise DbmonError(f"Unsupported engine: {server.engine}")
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
+from app.adapters.mongo_compat import family_for_version as mongo_family
 from app.adapters.mysql_compat import family_for_version as mysql_family
 from app.adapters.oracle_compat import family_for_version
 from app.adapters.sqlserver_compat import family_for_version as sqlserver_family
@@ -41,6 +42,15 @@ def _compatibility(row: Server) -> dict[str, object]:
     """Return the family row that the panel shows for one server."""
     if row.engine == Engine.ORACLE.value:
         family = family_for_version(row.version)
+        return {
+            "version_family": family.family,
+            "version_label": family.label,
+            "write_support": family.write_support,
+            "unsupported": list(family.not_supported),
+            "min_privileges": list(family.min_privileges),
+        }
+    if row.engine == Engine.MONGODB.value:
+        family = mongo_family(row.version)
         return {
             "version_family": family.family,
             "version_label": family.label,
@@ -159,6 +169,7 @@ def test_server(
             Engine.SQLSERVER.value,
             Engine.MYSQL.value,
             Engine.MARIADB.value,
+            Engine.MONGODB.value,
         )
         and detected
         and row.detected_version != detected

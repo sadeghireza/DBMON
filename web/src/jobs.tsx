@@ -45,6 +45,12 @@ const MYSQL_CHAIN_NOTES: Record<string, string> = {
   transaction_log: "Needs a full dump as its parent and log_bin=ON on the server.",
 };
 
+const MONGODB_CHAIN_NOTES: Record<string, string> = {
+  full: "Starts a new chain. On a replica set it also records the oplog position.",
+  differential: "Not available: MongoDB has no differential backup. Use the oplog kind.",
+  transaction_log: "Needs a full dump as its parent and a replica set with an oplog.",
+};
+
 const STEPS = [
   "Database target",
   "Backup kind",
@@ -532,7 +538,8 @@ function JobEditor({
             engine === "postgresql" ||
             engine === "sqlserver" ||
             engine === "mysql" ||
-            engine === "mariadb") && (
+            engine === "mariadb" ||
+            engine === "mongodb") && (
             <div className="field wide">
               <p className="row-meta">
                 <strong>Backup location on the target server</strong>
@@ -665,6 +672,48 @@ function JobEditor({
               </div>
             </>
           )}
+          {engine === "mongodb" && (
+            <>
+              <Field
+                label="Dump folder on the DBMON host"
+                hint="Required. mongodump writes here, for example /var/backups/dbmon."
+                error={field("oracle_directory")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_directory}
+                  onChange={(event) => set("oracle_directory", event.target.value)}
+                />
+              </Field>
+              <Field
+                label="File-name prefix"
+                hint="Optional. A short prefix before the timestamp, for example nightly."
+                error={field("oracle_file_prefix")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_file_prefix}
+                  onChange={(event) => set("oracle_file_prefix", event.target.value)}
+                />
+              </Field>
+              <div className="field wide">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={checking || !form.server_id}
+                  onClick={() => void runLocationCheck()}
+                >
+                  {checking ? "Checking…" : "Check location"}
+                </button>
+                {location && (
+                  <p className={location.ok ? "probe ok" : "probe bad"}>
+                    <span className="dot" />
+                    <span>{location.message}</span>
+                  </p>
+                )}
+              </div>
+            </>
+          )}
           {engine === "postgresql" && (
             <div className="field wide">
               <p className="panel-hint">
@@ -712,6 +761,7 @@ function JobEditor({
                   {(engine === "sqlserver" && SQLSERVER_CHAIN_NOTES[item.key]) ||
                     ((engine === "mysql" || engine === "mariadb") &&
                       MYSQL_CHAIN_NOTES[item.key]) ||
+                    (engine === "mongodb" && MONGODB_CHAIN_NOTES[item.key]) ||
                     (item.requires_full
                       ? "Needs a successful full backup."
                       : "Starts a new chain.")}

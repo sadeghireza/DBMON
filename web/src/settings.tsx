@@ -235,6 +235,12 @@ function ServerEditor({
                 }
                 if (form.port !== "3306") set("port", "3306");
               }
+              if (next === "mongodb") {
+                if (form.version === "16" || form.version === "2022" || form.version === "19c") {
+                  set("version", "7.0");
+                }
+                if (form.port !== "27017") set("port", "27017");
+              }
             }}
           >
             <option value="postgresql">PostgreSQL</option>
@@ -242,6 +248,7 @@ function ServerEditor({
             <option value="sqlserver">SQL Server</option>
             <option value="mysql">MySQL</option>
             <option value="mariadb">MariaDB</option>
+            <option value="mongodb">MongoDB</option>
           </select>
         </Field>
         <Field
@@ -255,7 +262,9 @@ function ServerEditor({
                   ? "Family, for example 5.7, 8.0 or 8.4."
                   : form.engine === "mariadb"
                     ? "Family, for example 10.11 or 10.x."
-                    : "Major version, for example 16."
+                    : form.engine === "mongodb"
+                      ? "Family, for example 4.4, 5.0, 6.0, 7.0 or 8.0."
+                      : "Major version, for example 16."
           }
           error={errors.version}
         >
@@ -300,7 +309,9 @@ function ServerEditor({
                 ? "Optional. Exact sqlcmd path. Else set DBMON_MSSQL_SQLCMD_PATH."
                 : form.engine === "mysql" || form.engine === "mariadb"
                   ? "Optional. Exact mysql path. Else set DBMON_MYSQL_CLIENT_PATH."
-                  : "Optional. Exact pg_dump path for this version."
+                  : form.engine === "mongodb"
+                    ? "Optional. Exact mongosh path. Else set DBMON_MONGO_SHELL_PATH."
+                    : "Optional. Exact pg_dump path for this version."
           }
           error={errors.tool_path}
           wide
@@ -313,7 +324,8 @@ function ServerEditor({
         </Field>
         {form.engine !== "sqlserver" &&
           form.engine !== "mysql" &&
-          form.engine !== "mariadb" && (
+          form.engine !== "mariadb" &&
+          form.engine !== "mongodb" && (
           <Field label="TLS mode" hint="Optional. For example require or verify-full." error={errors.sslmode}>
             <select value={form.sslmode} onChange={(event) => set("sslmode", event.target.value)}>
               <option value="">default</option>

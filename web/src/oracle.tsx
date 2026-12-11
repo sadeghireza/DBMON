@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import {
+  fetchMongoCompatibility,
   fetchMysqlCompatibility,
   fetchOracleCompatibility,
   fetchSqlServerCompatibility,
+  type MongoCompatibilityRow,
   type MysqlCompatibilityRow,
   type OracleCompatibilityRow,
   type SqlServerCompatibilityRow,
@@ -110,10 +112,41 @@ function MysqlTable({ rows }: { rows: MysqlCompatibilityRow[] }) {
   );
 }
 
+function MongoTable({ rows }: { rows: MongoCompatibilityRow[] }) {
+  return (
+    <ul className="rows">
+      {rows.map((row) => (
+        <li key={row.family} className="row">
+          <div className="row-main">
+            <div className="row-title">
+              <strong>{row.label}</strong>
+              <Pill support={row.support} />
+            </div>
+            <p className="row-meta">
+              <strong>Tools:</strong> {row.tools}
+            </p>
+            <p className="row-meta">
+              <strong>Backup kinds:</strong>{" "}
+              {row.backup_kinds.length > 0 ? row.backup_kinds.join("; ") : "none"}
+            </p>
+            <p className="row-meta">
+              <strong>Least privileges:</strong> {row.min_privileges.join("; ")}
+            </p>
+            <p className="row-meta">
+              <strong>Not supported:</strong> {row.not_supported.join("; ")}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function OracleSupportView() {
   const [oracle, setOracle] = useState<OracleCompatibilityRow[]>([]);
   const [mssql, setMssql] = useState<SqlServerCompatibilityRow[]>([]);
   const [mysql, setMysql] = useState<MysqlCompatibilityRow[]>([]);
+  const [mongo, setMongo] = useState<MongoCompatibilityRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -125,6 +158,9 @@ export function OracleSupportView() {
       .catch((reason: unknown) => setError(messageOf(reason)));
     fetchMysqlCompatibility()
       .then(setMysql)
+      .catch((reason: unknown) => setError(messageOf(reason)));
+    fetchMongoCompatibility()
+      .then(setMongo)
       .catch((reason: unknown) => setError(messageOf(reason)));
   }, []);
 
@@ -178,6 +214,23 @@ export function OracleSupportView() {
           <p className="empty">Loading the compatibility table…</p>
         ) : (
           <MysqlTable rows={mysql} />
+        )}
+      </section>
+      <section className="panel">
+        <div className="panel-head">
+          <h3>MongoDB compatibility</h3>
+          <span className="pill quiet">read-only page</span>
+        </div>
+        <p className="panel-hint">
+          Every MongoDB family DBMON knows, the tools to install, the least privilege set and
+          what is not supported. A full backup is a gzip archive from mongodump, with --oplog on a
+          replica set. A point-in-time backup copies the oplog window. There is no differential
+          backup in MongoDB.
+        </p>
+        {mongo.length === 0 && !error ? (
+          <p className="empty">Loading the compatibility table…</p>
+        ) : (
+          <MongoTable rows={mongo} />
         )}
       </section>
     </div>

@@ -156,6 +156,43 @@ MYSQL_KINDS = (
 )
 
 
+MONGODB_KINDS = (
+    BackupKind(
+        key="full",
+        label="Full logical dump",
+        description=(
+            "mongodump --gzip --archive. One archive that holds every collection. "
+            "On a replica set it also carries an oplog slice, so the dump is "
+            "consistent to a point in time. A full dump starts a new chain."
+        ),
+    ),
+    BackupKind(
+        key="differential",
+        label="Differential backup",
+        description=(
+            "MongoDB has no differential backup. Use a full dump plus the oplog "
+            "kind for point-in-time recovery."
+        ),
+        requires_full=True,
+        implemented=False,
+        refused_reason=(
+            "MongoDB has no differential backup, so DBMON refuses this kind. Use a "
+            "full dump plus the oplog kind for point-in-time recovery."
+        ),
+    ),
+    BackupKind(
+        key="transaction_log",
+        label="Oplog (point in time)",
+        description=(
+            "Copies the oplog window from the newest full dump to now and records "
+            "the timestamp and term. Replay it on top of the full dump. Needs a "
+            "replica set and a full dump as its parent."
+        ),
+        requires_full=True,
+    ),
+)
+
+
 def kinds_for_engine(engine: str) -> tuple[BackupKind, ...]:
     if engine == "postgresql":
         return POSTGRES_KINDS
@@ -165,6 +202,8 @@ def kinds_for_engine(engine: str) -> tuple[BackupKind, ...]:
         return SQLSERVER_KINDS
     if engine in ("mysql", "mariadb"):
         return MYSQL_KINDS
+    if engine == "mongodb":
+        return MONGODB_KINDS
     return ()
 
 
@@ -175,6 +214,7 @@ def kind_for(engine: str, key: str) -> BackupKind | None:
 __all__ = [
     "BackupKind",
     "ORACLE_KINDS",
+    "MONGODB_KINDS",
     "MYSQL_KINDS",
     "POSTGRES_KINDS",
     "SQLSERVER_KINDS",

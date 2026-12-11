@@ -17,6 +17,7 @@ class Engine(StrEnum):
     SQLSERVER = "sqlserver"
     MYSQL = "mysql"
     MARIADB = "mariadb"
+    MONGODB = "mongodb"
 
 
 class RunStatus(StrEnum):

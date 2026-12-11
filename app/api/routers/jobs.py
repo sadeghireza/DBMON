@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
 from app.adapters.base import NO_LOCATION_MESSAGE
+from app.adapters.mongo_location import normalize_folder as normalize_mongo_folder
 from app.adapters.mysql_location import normalize_folder as normalize_mysql_folder
 from app.adapters.sqlserver_location import normalize_folder
 from app.adapters.storage.factory import build_storage
@@ -223,9 +224,19 @@ def _validate(
             _, problem = normalize_mysql_folder(directory)
             if problem:
                 errors["oracle_directory"] = problem
+    elif server is not None and server.engine == "mongodb":
+        if not directory:
+            errors["oracle_directory"] = (
+                "A MongoDB job needs the folder for its dump files, for example "
+                "/var/backups/dbmon."
+            )
+        else:
+            _, problem = normalize_mongo_folder(directory)
+            if problem:
+                errors["oracle_directory"] = problem
     elif directory and server is not None:
         errors["oracle_directory"] = (
-            "Only an Oracle or SQL Server job has a backup folder on the server."
+            "Only an Oracle, SQL Server, MySQL or MongoDB job has a backup folder."
         )
     if prefix and not ORACLE_PREFIX_PATTERN.match(prefix):
         errors["oracle_file_prefix"] = (

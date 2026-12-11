@@ -121,6 +121,36 @@ class SqlServerFailed(DbmonError):
         )
 
 
+class MongoToolMissing(DbmonError):
+    """A MongoDB tool binary is not on this host."""
+
+    code = "mongo_tool_missing"
+
+    def __init__(self, binary: str, setting: str) -> None:
+        self.binary = binary
+        self.setting = setting
+        super().__init__(
+            f"The MongoDB tool '{binary}' was not found. DBMON looked for the "
+            f"binary named '{binary}' on PATH. Install the MongoDB command-line "
+            f"tools and set {setting} to the exact path of '{binary}'."
+        )
+
+
+class MongoFailed(DbmonError):
+    """mongodump, mongorestore or the shell failed. The message is redacted."""
+
+    code = "mongo_failed"
+
+    def __init__(self, tool: str, exit_code: int, detail: str) -> None:
+        self.tool = tool
+        self.exit_code = exit_code
+        self.detail = detail
+        super().__init__(
+            f"{tool} failed with exit code {exit_code}: {detail}" if detail
+            else f"{tool} failed with exit code {exit_code}."
+        )
+
+
 class MysqlClientMissing(DbmonError):
     """A MySQL client binary is not on this host."""
 

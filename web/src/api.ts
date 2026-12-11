@@ -47,6 +47,16 @@ export interface SqlServerCompatibilityRow {
   backup_kinds: string[];
 }
 
+export interface MongoCompatibilityRow {
+  family: string;
+  label: string;
+  support: string;
+  tools: string;
+  min_privileges: string[];
+  not_supported: string[];
+  backup_kinds: string[];
+}
+
 export interface MysqlCompatibilityRow {
   family: string;
   label: string;
@@ -680,6 +690,9 @@ export const fetchSqlServerCompatibility = () =>
 
 export const fetchMysqlCompatibility = () =>
   request<MysqlCompatibilityRow[]>("/api/mysql/compatibility");
+
+export const fetchMongoCompatibility = () =>
+  request<MongoCompatibilityRow[]>("/api/mongodb/compatibility");
 
 export const createDestination = (input: DestinationInput) =>
   request<Destination>("/api/destinations", { method: "POST", body: body(input) });
