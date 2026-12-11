@@ -40,21 +40,21 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: Session) => 
 
   return (
     <main className="login-page">
-      <section className="login-intro" aria-labelledby="login-intro-title" dir="rtl" lang="fa">
-        <p className="login-intro__eyebrow">پنل DBMON — پشتیبان‌گیری و پایش پایگاه‌داده</p>
+      <section className="login-intro" aria-labelledby="login-intro-title">
+        <p className="login-intro__eyebrow">DBMON panel — backup and monitoring</p>
         <h2 className="login-intro__title" id="login-intro-title">
-          پشتیبان‌گیری و پایش پایگاه‌داده
+          Backup and monitoring for databases
         </h2>
         <p className="login-intro__lead">
-          نسخهٔ پشتیبان بگیرید، بازیابی را آزمایش کنید و وضعیت هر پایگاه‌داده را یکجا ببینید.
+          Take a backup, test a restore, and see the state of every database in one place.
         </p>
         <ul className="login-intro__points">
-          <li>پشتیبان رمزنگاری‌شده با زمان‌بندی، و مسیر دوم روی سرور دیگر</li>
-          <li>پشتیبانی از PostgreSQL، MySQL/MariaDB، SQL Server، Oracle RMAN و MongoDB</li>
-          <li>لاگ کامل تغییر تنظیمات با مقدار قبل و بعد و دسترسی نقش‌محور</li>
+          <li>Scheduled encrypted backups, with a second copy on another server</li>
+          <li>PostgreSQL, MySQL/MariaDB, SQL Server, Oracle RMAN and MongoDB</li>
+          <li>Full settings audit with before and after values, and role-based access</li>
         </ul>
         <p className="login-intro__footer">
-          ورود فقط با حساب ساختهٔ سوپر ادمین، رمز دومرحله‌ای و تأیید دستگاه
+          Sign in with a super admin account and an optional two-factor code
         </p>
       </section>
       <div className="login-form">

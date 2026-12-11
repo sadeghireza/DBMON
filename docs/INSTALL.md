@@ -27,9 +27,9 @@ scripts/package.sh
 
 The script runs `npm run build` and writes two files to `release/`:
 
-- `dbmon-0.2.0-src.tar.gz`: source, migrations, deploy files, docs and the
+- `dbmon-0.2.1-src.tar.gz`: source, migrations, deploy files, docs and the
   built `web/dist`.
-- `dbmon-0.2.0-web.tar.gz`: only the built panel and phone app.
+- `dbmon-0.2.1-web.tar.gz`: only the built panel and phone app.
 
 It prints the sha256 and the byte size. The archives are deterministic, so a
 second run from the same source gives the same hashes.
@@ -62,7 +62,7 @@ Copy `/tmp/dbmon-wheels` to the client server, for example to
 
 ```bash
 sudo install -d -m 0750 /opt/dbmon
-sudo tar -xzf dbmon-0.2.0-src.tar.gz -C /opt/dbmon --strip-components=1
+sudo tar -xzf dbmon-0.2.1-src.tar.gz -C /opt/dbmon --strip-components=1
 cd /opt/dbmon
 sudo python3 -m venv .venv
 sudo .venv/bin/pip install --no-index --find-links=/opt/dbmon/wheels .

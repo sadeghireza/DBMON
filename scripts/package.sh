@@ -57,7 +57,7 @@ SRC="$OUT/dbmon-${VERSION}-src.tar.gz"
 WEB="$OUT/dbmon-${VERSION}-web.tar.gz"
 
 tar "${TAR_OPTS[@]}" -cf - \
-  app alembic alembic.ini pyproject.toml README.md LICENSE deploy docs scripts web \
+  app alembic alembic.ini pyproject.toml README.md CHANGELOG.md LICENSE deploy docs scripts web \
   | gzip -n -9 > "$SRC"
 
 tar "${TAR_OPTS[@]}" -C web -cf - dist \
