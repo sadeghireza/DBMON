@@ -59,5 +59,5 @@ new one.
 The agent unit is separate and runs on the database server. See
 `docs/AGENT.md`.
 
-See `docs/RUNBOOK.md` for install, first backup, retention and restore drill
-steps.
+See `docs/INSTALL.md` for a complete offline install, upgrade and rollback.
+See `docs/RUNBOOK.md` for first backup, retention and restore drill steps.

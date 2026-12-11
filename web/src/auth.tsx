@@ -63,7 +63,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (session: Session) => 
           <p className="panel-hint">
             {needCode
               ? "Enter the 6-digit code from your authenticator app."
-              : "One operator account. The session ends after 12 hours."}
+              : "Use your DBMON account. The session ends after 12 hours."}
           </p>
           {error && <p className="error">{error}</p>}
           <form

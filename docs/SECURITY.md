@@ -224,10 +224,9 @@ copy alone cannot reach it.
 Every response, including `401` and `403`, carries:
 
 - `Content-Security-Policy` with `default-src 'self'`, `script-src 'self'`,
-  `style-src 'self' https://fonts.googleapis.com`, `font-src 'self'
-  https://fonts.gstatic.com`, `frame-ancestors 'none'`, `base-uri 'self'` and
-  `form-action 'self'`. The two font origins are the only third-party sources
-  the panel uses.
+  `style-src 'self'`, `font-src 'self' data:`, `frame-ancestors 'none'`,
+  `base-uri 'self'` and `form-action 'self'`. The fonts are served from the
+  app, so no third-party origin is allowed.
 - `X-Content-Type-Options: nosniff`
 - `Referrer-Policy: same-origin`
 - `X-Frame-Options: DENY`

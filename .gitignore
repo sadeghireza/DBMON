@@ -33,3 +33,4 @@ web/.vite/
 
 # Local tool output
 .pgdata/
+release/

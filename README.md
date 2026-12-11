@@ -226,7 +226,8 @@ curl http://127.0.0.1:8000/api/runs
 Every API call except health, login and the agent pairing call needs a live
 session and a CSRF token. Every protected route also has a role rule; a role
 that is too weak gets `403`. Keep the API on localhost and put one TLS reverse
-proxy in front. See [the security model](docs/SECURITY.md).
+proxy in front. See [the security model](docs/SECURITY.md) and the
+[offline installation guide](docs/INSTALL.md).
 
 ## Panel
 

@@ -93,10 +93,10 @@ READ_ONLY_DETAIL = "This session is read-only. Use the desktop panel to make cha
 CSP = (
     "default-src 'self'; "
     "script-src 'self'; "
-    "style-src 'self' https://fonts.googleapis.com; "
+    "style-src 'self'; "
     "img-src 'self' data:; "
     "connect-src 'self'; "
-    "font-src 'self' https://fonts.gstatic.com; "
+    "font-src 'self' data:; "
     "frame-ancestors 'none'; "
     "base-uri 'self'; "
     "form-action 'self'"
