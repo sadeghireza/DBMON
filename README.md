@@ -263,6 +263,7 @@ optional `DBMON_TEST_PG_VERSION`; otherwise that test skips.
 - [MySQL and MariaDB support](docs/MYSQL.md)
 - [MongoDB support](docs/MONGODB.md)
 - [The optional agent](docs/AGENT.md)
+- [Backup-file retention](docs/RETENTION.md)
 - [Adding a database engine](docs/ADDING_AN_ENGINE.md)
 - [Contributing](CONTRIBUTING.md)
 - [ADR 0001: no Django](docs/decisions/0001-no-django.md)

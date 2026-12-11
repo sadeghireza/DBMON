@@ -1,8 +1,9 @@
-"""Apply bucket retention to stored artifacts.
+"""Apply the retention policy of one job to its stored artifacts.
 
 Only files inside the job storage root with a DBMON manifest are deleted.
 The manifest is removed first. A missing or foreign manifest always wins
-over deletion: the file stays.
+over deletion: the file stays. A preview (dry run) writes no audit row and
+sends no alert; it only reads.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import json
 import shutil
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from app.core.artifact_manifest import MANIFEST_SUFFIX
 from app.core.domain import BucketRetentionPolicy, RunSnapshot
 from app.core.enums import RunStatus
 from app.core.errors import DbmonError
-from app.core.retention import select_for_bucket_deletion
+from app.core.retention import retained_ids, select_for_bucket_deletion
 from app.models import BackupJob, BackupRun, Destination
 from app.services.audit import record_event
 from app.services.destinations import job_remote_storage
@@ -34,28 +35,43 @@ ACTIVE_STATUSES = (
     RunStatus.VERIFIED_REMOTE.value,
 )
 
+POLICY_REASON = "outside the keep window and not kept by a daily, weekly, monthly or yearly rule"
+
 
 @dataclass(frozen=True, slots=True)
 class RetentionAction:
-    """One artifact that retention plans to remove."""
+    """One artifact that retention plans to remove or keep."""
 
     run_id: int
     artifact_path: str
     manifest_path: str
     finished_at: datetime | None = None
     size_bytes: int | None = None
+    reason: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class RetentionReport:
-    """What retention planned, removed and skipped."""
+    """What retention planned, removed, kept and skipped."""
 
     dry_run: bool
     planned: tuple[RetentionAction, ...] = ()
     deleted: tuple[RetentionAction, ...] = ()
+    kept: tuple[RetentionAction, ...] = ()
+    agent_pending: tuple[int, ...] = ()
     skipped: tuple[str, ...] = field(default_factory=tuple)
     remote_planned: tuple[str, ...] = ()
     remote_deleted: tuple[str, ...] = ()
+    policy: dict[str, object] = field(default_factory=dict)
+
+    @property
+    def bytes_freed(self) -> int:
+        removed = self.deleted if self.deleted else self.planned
+        return sum(action.size_bytes or 0 for action in removed)
+
+    @property
+    def bytes_kept(self) -> int:
+        return sum(action.size_bytes or 0 for action in self.kept)
 
 
 def local_storage_root(storage_target: str) -> Path | None:
@@ -112,10 +128,54 @@ def _delete_paths(action: RetentionAction) -> None:
     artifact.unlink(missing_ok=True)
 
 
+def policy_of(job: BackupJob) -> BucketRetentionPolicy:
+    """Read the stored policy of one job."""
+    return BucketRetentionPolicy(
+        keep_daily=job.keep_daily,
+        keep_weekly=job.keep_weekly,
+        keep_monthly=job.keep_monthly,
+        keep_yearly=job.keep_yearly,
+        keep_days=job.retention_days,
+        keep_copies=job.retention_copies,
+        timezone=job.timezone,
+    )
+
+
+def policy_values(job: BackupJob) -> dict[str, object]:
+    """Return the policy as a small dictionary for the audit record."""
+    return {
+        "keep_days": job.retention_days,
+        "keep_copies": job.retention_copies,
+        "keep_daily": job.keep_daily,
+        "keep_weekly": job.keep_weekly,
+        "keep_monthly": job.keep_monthly,
+        "keep_yearly": job.keep_yearly,
+        "size_cap_gb": job.size_cap_gb,
+        "timezone": job.timezone,
+    }
+
+
+def _snapshots(rows: list[BackupRun]) -> list[RunSnapshot]:
+    return [
+        RunSnapshot(
+            run_id=row.id or 0,
+            job_id=row.job_id,
+            status=RunStatus(row.status),
+            finished_at=row.finished_at,
+            size_bytes=row.size_bytes,
+            held=row.held,
+        )
+        for row in rows
+    ]
+
+
 def _chain_protected(
-    session: Session, job: BackupJob, snapshots: list[RunSnapshot]
+    session: Session,
+    job: BackupJob,
+    snapshots: list[RunSnapshot],
+    now: datetime | None = None,
 ) -> tuple[set[int], dict[int, str]]:
-    """Keep the parent full runs that a retained child chain still needs."""
+    """Keep a parent full run while a retained child run still needs it."""
     if job.id is None:
         return set(), {}
     children = session.exec(
@@ -123,30 +183,44 @@ def _chain_protected(
     ).all()
     if not children:
         return set(), {}
-    active = {snapshot.run_id: snapshot for snapshot in snapshots if snapshot.finished_at}
+    parents = sorted(
+        (snapshot for snapshot in snapshots if snapshot.finished_at),
+        key=lambda item: item.finished_at or datetime.min,
+    )
+    if not parents:
+        return set(), {}
     protected: set[int] = set()
     reasons: dict[int, str] = {}
-    ordered = sorted(active.values(), key=lambda item: item.finished_at or datetime.min)
     for child in children:
-        child_runs = session.exec(
-            select(BackupRun).where(
-                BackupRun.job_id == child.id,
-                BackupRun.status.in_(ACTIVE_STATUSES),  # type: ignore[attr-defined]
-            )
-        ).all()
-        if not child_runs:
+        child_rows = list(
+            session.exec(
+                select(BackupRun).where(
+                    BackupRun.job_id == child.id,
+                    BackupRun.status.in_(ACTIVE_STATUSES),  # type: ignore[attr-defined]
+                    BackupRun.finished_at.is_not(None),  # type: ignore[union-attr]
+                )
+            ).all()
+        )
+        child_snapshots = _snapshots(child_rows)
+        if not child_snapshots:
             continue
-        newest_child = max(child_runs, key=lambda row: row.started_at)
-        needed = [
-            item
-            for item in ordered
-            if item.finished_at is not None
-            and item.finished_at <= (newest_child.finished_at or newest_child.started_at)
-        ]
-        chosen = needed[-1] if needed else ordered[-1]
-        if chosen is not None:
+        kept_children = retained_ids(child_snapshots, policy_of(child), now)
+        for child_run in sorted(
+            child_snapshots, key=lambda item: item.finished_at or datetime.min
+        ):
+            if child_run.run_id not in kept_children or child_run.finished_at is None:
+                continue
+            needed = [
+                parent
+                for parent in parents
+                if parent.finished_at is not None
+                and parent.finished_at <= child_run.finished_at
+            ]
+            chosen = needed[-1] if needed else parents[0]
             protected.add(chosen.run_id)
-            reasons[chosen.run_id] = f"needed by chain job {child.name}"
+            reasons[chosen.run_id] = (
+                f"needed by retained run {child_run.run_id} of chain job {child.name}"
+            )
     return protected, reasons
 
 
@@ -155,14 +229,16 @@ def _with_size_cap(
     expired: list[RunSnapshot],
     job: BackupJob,
     session: Session,
-) -> list[RunSnapshot]:
+    now: datetime | None = None,
+) -> tuple[list[RunSnapshot], set[int]]:
     """Add the oldest extra runs until the job is below its size cap."""
     cap = int(job.size_cap_gb * 1024**3)
     if cap <= 0:
-        return expired
-    protected, _ = _chain_protected(session, job, snapshots)
+        return expired, set()
+    protected, _ = _chain_protected(session, job, snapshots, now)
     used = sum(snapshot.size_bytes or 0 for snapshot in snapshots)
     chosen = list(expired)
+    chosen_ids = {snapshot.run_id for snapshot in chosen}
     for snapshot in chosen:
         used -= snapshot.size_bytes or 0
     candidates = sorted(
@@ -171,17 +247,19 @@ def _with_size_cap(
             for item in snapshots
             if item.finished_at
             and not item.held
-            and item.run_id not in {row.run_id for row in chosen}
+            and item.run_id not in chosen_ids
             and item.run_id not in protected
         ),
         key=lambda item: item.finished_at or datetime.min,
     )
+    cap_ids: set[int] = set()
     for candidate in candidates:
         if used <= cap:
             break
         chosen.append(candidate)
+        cap_ids.add(candidate.run_id)
         used -= candidate.size_bytes or 0
-    return chosen
+    return chosen, cap_ids
 
 
 def _remote_candidates(
@@ -230,7 +308,7 @@ def _remote_candidates(
             keep_copies=job.remote_retention_copies,
             timezone=job.timezone,
         )
-    protected, _ = _chain_protected(session, job, snapshots)
+    protected, _ = _chain_protected(session, job, snapshots, now)
     return [
         item
         for item in select_for_bucket_deletion(snapshots, remote_policy, now)
@@ -274,6 +352,12 @@ def _check_free_space(session: Session, job: BackupJob, *, actor: str) -> None:
     )
 
 
+def _reason(job: BackupJob, run_id: int, cap_ids: set[int]) -> str:
+    if run_id in cap_ids:
+        return f"total size is over the {job.size_cap_gb:g} GB cap"
+    return POLICY_REASON
+
+
 def apply_retention(
     session: Session,
     job: BackupJob,
@@ -287,15 +371,8 @@ def apply_retention(
     """Delete old artifacts for one job according to its bucket policy."""
     if job.id is None:
         raise ValueError("The job has no database id.")
-    policy = BucketRetentionPolicy(
-        keep_daily=job.keep_daily,
-        keep_weekly=job.keep_weekly,
-        keep_monthly=job.keep_monthly,
-        keep_yearly=job.keep_yearly,
-        keep_days=job.retention_days,
-        keep_copies=job.retention_copies,
-        timezone=job.timezone,
-    )
+    moment = now or datetime.now(UTC)
+    policy = policy_of(job)
     root = local_storage_root(job.storage_target)
     rows = list(
         session.exec(
@@ -306,20 +383,11 @@ def apply_retention(
             )
         ).all()
     )
-    snapshots = [
-        RunSnapshot(
-            run_id=row.id or 0,
-            job_id=row.job_id,
-            status=RunStatus(row.status),
-            finished_at=row.finished_at,
-            size_bytes=row.size_bytes,
-            held=row.held,
-        )
-        for row in rows
-    ]
-    expired = _with_size_cap(
-        snapshots, select_for_bucket_deletion(snapshots, policy, now), job, session
+    snapshots = _snapshots(rows)
+    expired, cap_ids = _with_size_cap(
+        snapshots, select_for_bucket_deletion(snapshots, policy, moment), job, session, moment
     )
+    protected, chain_reasons = _chain_protected(session, job, snapshots, moment)
     if remote is None and settings is not None:
         try:
             remote = job_remote_storage(session, job, settings)
@@ -333,56 +401,79 @@ def apply_retention(
 
     by_id = {row.id: row for row in rows}
     remote_planned, remote_deleted, remote_skipped = _prune_remote(
-        expired=_remote_candidates(session, job, snapshots, now),
+        expired=_remote_candidates(session, job, snapshots, moment),
         by_id=by_id,
         remote=remote,
         dry_run=dry_run,
     )
-    _check_free_space(session, job, actor=actor)
-    if root is None:
-        report = RetentionReport(
-            dry_run=dry_run,
-            skipped=("job storage target is not local; no files were deleted",)
-            + tuple(remote_skipped)
-            + skipped_remote,
-            remote_planned=tuple(remote_planned),
-            remote_deleted=tuple(remote_deleted),
-        )
-        _record(session, job, report, actor)
-        return report
+    if not dry_run:
+        _check_free_space(session, job, actor=actor)
 
     planned: list[RetentionAction] = []
+    kept: list[RetentionAction] = []
+    agent_pending: list[int] = []
     skipped: list[str] = [*remote_skipped, *skipped_remote]
-    protected, chain_reasons = _chain_protected(session, job, snapshots)
-    for snapshot in expired:
-        row = by_id.get(snapshot.run_id)
+    if root is None:
+        skipped.append("job storage target is not local; no files were deleted")
+
+    planned_ids: set[int] = set()
+    if root is not None:
+        for snapshot in expired:
+            row = by_id.get(snapshot.run_id)
+            if row is None:
+                continue
+            if row.held:
+                skipped.append(f"run {row.id}: legal hold")
+                continue
+            if (row.id or 0) in protected:
+                reason = chain_reasons.get(row.id or 0, "needed by a chain")
+                skipped.append(f"run {row.id}: {reason}")
+                continue
+            owned = _owned_paths(row, root)
+            if isinstance(owned, str):
+                skipped.append(f"run {row.id}: {owned}")
+                continue
+            if job.agent_id is not None:
+                agent_pending.append(row.id or 0)
+                continue
+            artifact, manifest = owned
+            planned.append(
+                RetentionAction(
+                    run_id=row.id or 0,
+                    artifact_path=str(artifact),
+                    manifest_path=str(manifest),
+                    finished_at=row.finished_at,
+                    size_bytes=row.size_bytes,
+                    reason=_reason(job, row.id or 0, cap_ids),
+                )
+            )
+            planned_ids.add(row.id or 0)
+
+    kept_ids = {row.id or 0 for row in rows} - planned_ids - set(agent_pending)
+    for run_id in kept_ids:
+        row = by_id.get(run_id)
         if row is None:
             continue
         if row.held:
-            skipped.append(f"run {row.id}: legal hold")
-            continue
-        if (row.id or 0) in protected:
-            skipped.append(
-                f"run {row.id}: {chain_reasons.get(row.id or 0, 'needed by a child chain')}"
-            )
-            continue
-        owned = _owned_paths(row, root)
-        if isinstance(owned, str):
-            skipped.append(f"run {row.id}: {owned}")
-            continue
-        artifact, manifest = owned
-        planned.append(
+            reason = "legal hold"
+        elif run_id in protected:
+            reason = chain_reasons.get(run_id, "needed by a chain job")
+        else:
+            reason = "kept by the policy"
+        kept.append(
             RetentionAction(
-                run_id=row.id or 0,
-                artifact_path=str(artifact),
-                manifest_path=str(manifest),
+                run_id=run_id,
+                artifact_path=row.artifact_path or "",
+                manifest_path=row.manifest_path or "",
                 finished_at=row.finished_at,
                 size_bytes=row.size_bytes,
+                reason=reason,
             )
         )
 
     deleted: list[RetentionAction] = []
     if not dry_run:
+        pending_ids: list[int] = []
         for action in planned:
             try:
                 _delete_paths(action)
@@ -394,17 +485,28 @@ def apply_retention(
                 row.status = RunStatus.EXPIRED.value
                 session.add(row)
             deleted.append(action)
+        for run_id in agent_pending:
+            row = by_id.get(run_id)
+            if row is not None:
+                row.agent_cleanup = "pending"
+                session.add(row)
+                pending_ids.append(run_id)
         session.commit()
+        agent_pending = pending_ids
 
     report = RetentionReport(
         dry_run=dry_run,
         planned=tuple(planned),
         deleted=tuple(deleted),
+        kept=tuple(kept),
+        agent_pending=tuple(agent_pending),
         skipped=tuple(skipped),
         remote_planned=tuple(remote_planned),
         remote_deleted=tuple(remote_deleted),
+        policy=policy_values(job),
     )
-    _record(session, job, report, actor)
+    if not dry_run:
+        _record(session, job, report, actor)
     return report
 
 
@@ -454,15 +556,7 @@ def agent_cleanup_plan(
     """Return (run id, file name) pairs the agent host should delete."""
     if job.id is None:
         return []
-    policy = BucketRetentionPolicy(
-        keep_daily=job.keep_daily,
-        keep_weekly=job.keep_weekly,
-        keep_monthly=job.keep_monthly,
-        keep_yearly=job.keep_yearly,
-        keep_days=job.retention_days,
-        keep_copies=job.retention_copies,
-        timezone=job.timezone,
-    )
+    policy = policy_of(job)
     rows = list(
         session.exec(
             select(BackupRun).where(
@@ -472,21 +566,11 @@ def agent_cleanup_plan(
             )
         ).all()
     )
-    snapshots = [
-        RunSnapshot(
-            run_id=row.id or 0,
-            job_id=row.job_id,
-            status=RunStatus(row.status),
-            finished_at=row.finished_at,
-            size_bytes=row.size_bytes,
-            held=row.held,
-        )
-        for row in rows
-    ]
-    expired = _with_size_cap(
-        snapshots, select_for_bucket_deletion(snapshots, policy, now), job, session
+    snapshots = _snapshots(rows)
+    expired, _cap_ids = _with_size_cap(
+        snapshots, select_for_bucket_deletion(snapshots, policy, now), job, session, now
     )
-    protected, _ = _chain_protected(session, job, snapshots)
+    protected, _ = _chain_protected(session, job, snapshots, now)
     by_id = {row.id: row for row in rows}
     plan: list[tuple[int, str]] = []
     for snapshot in expired:
@@ -498,23 +582,28 @@ def agent_cleanup_plan(
 
 
 def _record(session: Session, job: BackupJob, report: RetentionReport, actor: str) -> None:
-    kind = "retention_dry_run" if report.dry_run else "retention_applied"
+    policy_after = dict(report.policy)
+    policy_after["runs_kept"] = len(report.kept)
+    policy_after["bytes_kept"] = report.bytes_kept
     record_event(
         session,
-        kind=kind,
+        kind="retention_applied",
         actor=actor,
         message=(
-            f"Retention job={job.name} planned={len(report.planned)} "
-            f"deleted={len(report.deleted)} skipped={len(report.skipped)}"
+            f"Retention job={job.name} removed={len(report.deleted)} "
+            f"freed={report.bytes_freed} bytes kept={len(report.kept)}"
         ),
         job_id=job.id,
         details={
-            "planned": [action.run_id for action in report.planned],
-            "deleted": [action.run_id for action in report.deleted],
+            "policy_before": report.policy,
+            "policy_after": policy_after,
+            "removed_run_ids": [action.run_id for action in report.deleted],
+            "planned_run_ids": [action.run_id for action in report.planned],
+            "bytes_freed": report.bytes_freed,
+            "agent_pending": list(report.agent_pending),
             "skipped": list(report.skipped),
             "remote_planned": list(report.remote_planned),
             "remote_deleted": list(report.remote_deleted),
-            "dry_run": report.dry_run,
         },
     )
 
@@ -526,4 +615,6 @@ __all__ = [
     "agent_cleanup_plan",
     "apply_retention",
     "local_storage_root",
+    "policy_of",
+    "policy_values",
 ]

@@ -136,6 +136,7 @@ export interface Job {
   remote_keep_monthly: number;
   remote_keep_yearly: number;
   agent_delivery: string;
+  retention_summary: string;
   backup_kind: string;
   kind_label: string;
   parent_job_id: number | null;
@@ -163,6 +164,7 @@ export type JobInput = Omit<
   | "parent_name"
   | "runnable"
   | "chain_reason"
+  | "retention_summary"
   | "created_at"
 >;
 
@@ -207,12 +209,36 @@ export interface RetentionFile {
   finished_at: string | null;
   size_bytes: number | null;
   artifact_path: string;
+  reason: string;
 }
 
 export interface RetentionPreview {
   dry_run: boolean;
+  policy: string;
   files: RetentionFile[];
+  kept: RetentionFile[];
   bytes_freed: number;
+  bytes_kept: number;
+  agent_pending: number[];
+  skipped: string[];
+}
+
+export interface RetentionCleanup {
+  id: number;
+  occurred_at: string;
+  actor: string;
+  message: string;
+  policy_before: Record<string, unknown>;
+  policy_after: Record<string, unknown>;
+  removed_run_ids: number[];
+  bytes_freed: number;
+  skipped: string[];
+}
+
+export interface RetentionCleanupResult {
+  removed_run_ids: number[];
+  bytes_freed: number;
+  agent_pending: number[];
   skipped: string[];
 }
 
@@ -269,6 +295,8 @@ export interface Artifact {
   sha256: string | null;
   state: string;
   held: boolean;
+  held_by: string;
+  held_at: string | null;
   artifact_path: string | null;
 }
 
@@ -377,6 +405,10 @@ export interface Run {
   restore_tested_at: string | null;
   log_path: string | null;
   error: string | null;
+  held: boolean;
+  held_by: string;
+  held_at: string | null;
+  agent_cleanup: string;
 }
 
 export interface RestoreTestResult {
@@ -613,6 +645,11 @@ export const fetchRetentionPlan = (id: number) =>
   request<RetentionPlan>(`/api/jobs/${id}/retention-plan`);
 export const fetchRetentionPreview = (id: number) =>
   request<RetentionPreview>(`/api/jobs/${id}/retention-preview`, { method: "POST" });
+export const applyCleanup = (id: number) =>
+  request<RetentionCleanupResult>(`/api/jobs/${id}/cleanup`, { method: "POST" });
+export const fetchCleanups = (id: number) =>
+  request<RetentionCleanup[]>(`/api/jobs/${id}/cleanups`);
+
 export const fetchArtifacts = () => request<Artifact[]>("/api/artifacts");
 export const fetchAudit = (filters: AuditFilters = {}) =>
   request<AuditPage>(`/api/audit?${auditQuery(filters)}`);

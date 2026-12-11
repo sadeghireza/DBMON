@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   ApiError,
+  applyCleanup,
   checkJobLocation,
+  fetchCleanups,
   createJob,
   deleteJob,
   duplicateJob,
@@ -23,6 +25,8 @@ import {
   type JobInput,
   type JobValidation,
   type LocationCheckResult,
+  type RetentionCleanup,
+  type RetentionCleanupResult,
   type RetentionPlan,
   type RetentionPreview,
   type Server,
@@ -1187,55 +1191,158 @@ function CleanupPreview({
   onClose: () => void;
 }) {
   const [data, setData] = useState<RetentionPreview | null>(null);
+  const [cleanups, setCleanups] = useState<RetentionCleanup[]>([]);
+  const [result, setResult] = useState<RetentionCleanupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const [busy, setBusy] = useState(false);
+
+  const load = () => {
     fetchRetentionPreview(row.id)
       .then(setData)
       .catch((reason: unknown) => setError(messageOf(reason)));
-  }, [row.id]);
+    fetchCleanups(row.id)
+      .then(setCleanups)
+      .catch(() => setCleanups([]));
+  };
+
+  useEffect(load, [row.id]);
+
+  const apply = async () => {
+    const files = data?.files.length ?? 0;
+    const pending = data?.agent_pending.length ?? 0;
+    const ok = window.confirm(
+      `Delete ${files} file(s) for ${row.name} and free ${formatBytes(data?.bytes_freed ?? 0)}?` +
+        (pending ? ` ${pending} run(s) will be marked agent-side pending and kept.` : ""),
+    );
+    if (!ok) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const applied = await applyCleanup(row.id);
+      setResult(applied);
+      load();
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fileTable = (files: RetentionPreview["files"], empty: string) =>
+    files.length === 0 ? (
+      <p className="empty">{empty}</p>
+    ) : (
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Run</th>
+              <th>Size</th>
+              <th>File</th>
+              <th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {files.map((file) => (
+              <tr key={file.run_id}>
+                <td className="mono">{formatTime(file.finished_at)}</td>
+                <td className="mono">{file.run_id}</td>
+                <td className="mono">{formatBytes(file.size_bytes)}</td>
+                <td className="mono">{file.artifact_path.split("/").pop()}</td>
+                <td>{file.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+
   return (
     <div className="busy-overlay" role="dialog" aria-label="Cleanup preview" onClick={onClose}>
       <div className="busy-card preview-card" onClick={(event) => event.stopPropagation()}>
-        <h3>Cleanup preview · {row.name}</h3>
+        <h3>Cleanup · {row.name}</h3>
         {error && <p className="error">{error}</p>}
         {!data && !error && <p className="hint">Reading the policy…</p>}
         {data && (
           <>
-            <p className="panel-hint">
-              This is a dry run. No file is deleted. It would free {formatBytes(data.bytes_freed)}.
+            <p className="panel-hint">Policy: {data.policy}</p>
+            <p className="row-meta">
+              This preview changes nothing. A confirm frees {formatBytes(data.bytes_freed)} and
+              keeps {formatBytes(data.bytes_kept)}.
             </p>
-            {data.files.length === 0 ? (
-              <p className="empty">No file matches the delete rule now.</p>
+            <h4>Would be deleted</h4>
+            {fileTable(data.files, "No file is out of policy now.")}
+            <h4>Would stay</h4>
+            {fileTable(data.kept, "No stored file.")}
+            {data.agent_pending.length > 0 && (
+              <p className="hint">
+                Agent-side pending: run {data.agent_pending.join(", ")}. The file stays until the
+                agent deletes its own copy.
+              </p>
+            )}
+            {data.skipped.length > 0 && (
+              <p className="hint">Kept: {data.skipped.join(" · ")}</p>
+            )}
+            {result && (
+              <p className="notice">
+                Removed {result.removed_run_ids.length} file(s), freed{" "}
+                {formatBytes(result.bytes_freed)}.{result.agent_pending.length
+                  ? ` ${result.agent_pending.length} run(s) marked agent-side pending.`
+                  : ""}
+              </p>
+            )}
+            <div className="row-actions">
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || (data.files.length === 0 && data.agent_pending.length === 0)}
+                onClick={() => void apply()}
+              >
+                {busy ? "Applying…" : "Confirm cleanup"}
+              </button>
+              <button type="button" className="ghost" onClick={onClose}>
+                Close
+              </button>
+            </div>
+            <h4>Recorded cleanups</h4>
+            {cleanups.length === 0 ? (
+              <p className="empty">No cleanup has run for this job.</p>
             ) : (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th>Date</th>
-                      <th>Size</th>
-                      <th>File</th>
+                      <th>Who</th>
+                      <th>Runs removed</th>
+                      <th>Freed</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.files.map((file) => (
-                      <tr key={file.run_id}>
-                        <td className="mono">{formatTime(file.finished_at)}</td>
-                        <td className="mono">{formatBytes(file.size_bytes)}</td>
-                        <td className="mono">{file.artifact_path.split("/").pop()}</td>
+                    {cleanups.map((item) => (
+                      <tr key={item.id}>
+                        <td className="mono">{formatTime(item.occurred_at)}</td>
+                        <td>{item.actor}</td>
+                        <td className="mono">
+                          {item.removed_run_ids.length ? item.removed_run_ids.join(", ") : "none"}
+                        </td>
+                        <td className="mono">{formatBytes(item.bytes_freed)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
-            {data.skipped.length > 0 && (
-              <p className="hint">Kept: {data.skipped.join(" · ")}</p>
-            )}
           </>
         )}
-        <button type="button" className="ghost" onClick={onClose}>
-          Close
-        </button>
+        {!data && (
+          <button type="button" className="ghost" onClick={onClose}>
+            Close
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1349,6 +1456,7 @@ export function JobsTab() {
                     {row.agent_name ? `agent ${row.agent_name}` : "direct"}
                   </p>
                   <p className="row-meta mono">{row.storage_target}</p>
+                  <p className="row-meta">Retention: {row.retention_summary}</p>
                   {row.parent_name && (
                     <p className="row-meta">Chain: needs full {row.parent_name}</p>
                   )}

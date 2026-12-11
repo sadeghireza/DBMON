@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 from datetime import datetime
@@ -22,7 +23,7 @@ from app.config import Settings
 from app.core.enums import Engine
 from app.core.errors import DbmonError
 from app.core.schedule import CronExpression, InvalidCron, next_runs
-from app.models import Agent, BackupJob, BackupRun, Destination, Server
+from app.models import Agent, AuditEvent, BackupJob, BackupRun, Destination, Server
 from app.schemas import (
     BackupKindRead,
     JobCreate,
@@ -32,6 +33,8 @@ from app.schemas import (
     JobValidationRead,
     LocationCheckRead,
     LocationCheckRequest,
+    RetentionCleanupRead,
+    RetentionCleanupResult,
     RetentionFileRead,
     RetentionPlanRead,
     RetentionPreviewRead,
@@ -110,8 +113,19 @@ def to_read(session: Session, row: BackupJob) -> JobRead:
         oracle_directory=row.oracle_directory,
         oracle_file_prefix=row.oracle_file_prefix,
         agent_delivery=row.agent_delivery,
+        retention_summary=retention_summary(row),
         enabled=row.enabled,
         created_at=row.created_at,
+    )
+
+
+def retention_summary(row: BackupJob) -> str:
+    """Return the one-line retention summary shown next to a job."""
+    cap = f"max {row.size_cap_gb:g} GB" if row.size_cap_gb > 0 else "no size cap"
+    return (
+        f"daily {row.retention_days} days, weekly {row.keep_weekly}, "
+        f"monthly {row.keep_monthly}, yearly {row.keep_yearly}, "
+        f"at least {row.retention_copies} copies, {cap}"
     )
 
 
@@ -470,18 +484,91 @@ def retention_preview(
         raise HTTPException(status_code=404, detail="Job not found.")
     report = apply_retention(session, job, dry_run=True)
     return RetentionPreviewRead(
+        policy=retention_summary(job),
         files=[
             RetentionFileRead(
                 run_id=action.run_id,
                 finished_at=action.finished_at,
                 size_bytes=action.size_bytes,
                 artifact_path=action.artifact_path,
+                reason=action.reason,
             )
             for action in report.planned
         ],
-        bytes_freed=sum(action.size_bytes or 0 for action in report.planned),
+        kept=[
+            RetentionFileRead(
+                run_id=action.run_id,
+                finished_at=action.finished_at,
+                size_bytes=action.size_bytes,
+                artifact_path=action.artifact_path,
+                reason=action.reason,
+            )
+            for action in report.kept
+        ],
+        bytes_freed=report.bytes_freed,
+        bytes_kept=report.bytes_kept,
+        agent_pending=list(report.agent_pending),
         skipped=list(report.skipped),
     )
+
+
+@router.post("/{job_id}/cleanup", response_model=RetentionCleanupResult)
+def apply_cleanup(
+    job_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> RetentionCleanupResult:
+    """Apply the cleanup for one job. It deletes only files inside the job folder."""
+    job = session.get(BackupJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    actor = getattr(request.state, "admin", "") or "panel"
+    report = apply_retention(session, job, actor=actor, dry_run=False)
+    return RetentionCleanupResult(
+        removed_run_ids=[action.run_id for action in report.deleted],
+        bytes_freed=report.bytes_freed,
+        agent_pending=list(report.agent_pending),
+        skipped=list(report.skipped),
+    )
+
+
+@router.get("/{job_id}/cleanups", response_model=list[RetentionCleanupRead])
+def list_cleanups(
+    job_id: int, session: Session = Depends(get_session)
+) -> list[RetentionCleanupRead]:
+    """List the recorded cleanups of one job, newest first."""
+    if session.get(BackupJob, job_id) is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    events = session.exec(
+        select(AuditEvent)
+        .where(AuditEvent.kind == "retention_applied", AuditEvent.job_id == job_id)
+        .order_by(AuditEvent.created_at.desc())  # type: ignore[union-attr]
+        .limit(50)
+    ).all()
+    rows: list[RetentionCleanupRead] = []
+    for event in events:
+        try:
+            details = json.loads(event.details) if event.details else {}
+        except ValueError:
+            details = {}
+        if not isinstance(details, dict):
+            details = {}
+        rows.append(
+            RetentionCleanupRead(
+                id=event.id or 0,
+                occurred_at=event.created_at,
+                actor=event.actor,
+                message=event.message,
+                policy_before=details.get("policy_before") or {},
+                policy_after=details.get("policy_after") or {},
+                removed_run_ids=[
+                    int(value) for value in details.get("removed_run_ids") or []
+                ],
+                bytes_freed=int(details.get("bytes_freed") or 0),
+                skipped=[str(value) for value in details.get("skipped") or []],
+            )
+        )
+    return rows
 
 
 @router.post("/{job_id}/duplicate", response_model=JobRead, status_code=201)

@@ -142,6 +142,9 @@ class BackupRun(SQLModel, table=True):
     progress_bytes: int | None = Field(default=None)
     stop_requested: str = Field(default="")
     held: bool = Field(default=False)
+    held_by: str = Field(default="")
+    held_at: datetime | None = Field(default=None)
+    agent_cleanup: str = Field(default="")
 
 
 class RestoreRequest(SQLModel, table=True):

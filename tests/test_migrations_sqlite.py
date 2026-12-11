@@ -42,15 +42,25 @@ def test_the_agent_migration_runs_on_an_old_sqlite_file(
             )
         )
 
-    command.upgrade(config, "head")
-
-    columns = {
-        table: {column["name"] for column in inspect(engine).get_columns(table)}
-        for table in ("agents", "backup_jobs", "backup_runs")
+    command.upgrade(config, "0014_agent_site")
+    agent_columns = {
+        column["name"] for column in inspect(engine).get_columns("agents")
     }
-    assert {"host_name", "tls_fingerprint", "pin_sha256"} <= columns["agents"]
-    assert "agent_delivery" in columns["backup_jobs"]
-    assert {"progress_bytes", "stop_requested"} <= columns["backup_runs"]
+    job_columns = {
+        column["name"] for column in inspect(engine).get_columns("backup_jobs")
+    }
+    run_columns = {
+        column["name"] for column in inspect(engine).get_columns("backup_runs")
+    }
+    assert {"host_name", "tls_fingerprint", "pin_sha256"} <= agent_columns
+    assert "agent_delivery" in job_columns
+    assert {"progress_bytes", "stop_requested"} <= run_columns
+
+    command.upgrade(config, "head")
+    run_columns = {
+        column["name"] for column in inspect(engine).get_columns("backup_runs")
+    }
+    assert {"held_by", "held_at", "agent_cleanup"} <= run_columns
 
     with engine.connect() as connection:
         row = connection.execute(
@@ -71,6 +81,6 @@ def test_the_agent_migration_runs_on_an_old_sqlite_file(
             text("SELECT agent_delivery FROM backup_jobs WHERE name = 'nightly'")
         ).scalar_one()
         version = connection.execute(text("SELECT version_num FROM alembic_version"))
-        assert version.scalar_one() == "0014_agent_site"
+        assert version.scalar_one() == "0015_retention_control"
     assert row == ("site-a", "", "")
     assert delivery == "local"

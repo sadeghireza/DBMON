@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 
 from app.api.deps import get_app_settings, get_session
 from app.config import Settings
-from app.models import BackupJob, BackupRun
+from app.models import BackupJob, BackupRun, utcnow
 from app.schemas import ArtifactRead, HoldUpdate
 from app.services.audit import actor_from_request, record_audit
 
@@ -43,6 +43,8 @@ def to_read(session: Session, run: BackupRun) -> ArtifactRead:
         sha256=run.sha256,
         state=_state(run),
         held=run.held,
+        held_by=run.held_by,
+        held_at=run.held_at,
         artifact_path=run.artifact_path,
     )
 
@@ -75,6 +77,12 @@ def set_hold(
         raise HTTPException(status_code=409, detail="An expired run has no file to hold.")
     was_held = run.held
     run.held = payload.held
+    if payload.held:
+        run.held_by = getattr(request.state, "admin", "") or "panel"
+        run.held_at = utcnow()
+    else:
+        run.held_by = ""
+        run.held_at = None
     session.add(run)
     session.commit()
     session.refresh(run)

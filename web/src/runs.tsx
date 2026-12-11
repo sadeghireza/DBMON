@@ -4,6 +4,7 @@ import {
   fetchRunHealth,
   fetchRuns,
   restoreTestRun,
+  setArtifactHold,
   type RestoreTestResult,
   type Run,
   type RunDetail,
@@ -111,6 +112,16 @@ function RunDetailPanel({ run, error }: { run: RunDetail | null; error: string |
             <DetailRow label="Remote copy" value={run.remote_status} />
             <DetailRow label="Restore test" value={run.restore_test_status ?? "not tested"} />
             <DetailRow label="Artifact" value={run.artifact_path ?? "—"} />
+            <DetailRow
+              label="Legal hold"
+              value={
+                run.held
+                  ? `set by ${run.held_by || "unknown"}${
+                      run.held_at ? ` on ${new Date(run.held_at).toLocaleString()}` : ""
+                    }`
+                  : "not held"
+              }
+            />
             <DetailRow label="SHA-256" value={run.sha256 ?? "—"} />
             {run.error && <p className="error">{run.error}</p>}
           </div>
@@ -164,6 +175,7 @@ export function RunsPanel({
   const [busyId, setBusyId] = useState<number | null>(null);
   const [restoringId, setRestoringId] = useState<number | null>(null);
   const [restores, setRestores] = useState<Record<number, RestoreTestResult>>({});
+  const [holdingId, setHoldingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -212,6 +224,22 @@ export function RunsPanel({
       setErrors((current) => ({ ...current, [run.id]: messageOf(failure) }));
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const toggleHold = async (run: Run) => {
+    setHoldingId(run.id);
+    setError(null);
+    try {
+      await setArtifactHold(run.id, !run.held);
+      setRuns(await fetchRuns());
+      if (detail?.id === run.id) {
+        setDetail(await fetchRun(run.id));
+      }
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setHoldingId(null);
     }
   };
 
@@ -267,6 +295,7 @@ export function RunsPanel({
                   <th>Started</th>
                   <th>Size</th>
                   <th>Remote</th>
+                  <th>Legal hold</th>
                   <th>Restore test</th>
                   <th />
                 </tr>
@@ -289,6 +318,24 @@ export function RunsPanel({
                       />
                     </td>
                     <td>
+                      {run.held ? (
+                        <span className="chips">
+                          <span className="chip warn">held</span>
+                          <span className="row-meta">
+                            {run.held_by || "unknown"}
+                            {run.held_at
+                              ? ` · ${new Date(run.held_at).toLocaleDateString()}`
+                              : ""}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="row-meta">free</span>
+                      )}
+                      {run.agent_cleanup === "pending" && (
+                        <span className="chip warn">agent-side pending</span>
+                      )}
+                    </td>
+                    <td>
                       <RestoreCell
                         stored={run.restore_test_status}
                         result={restores[run.id] ?? null}
@@ -301,6 +348,13 @@ export function RunsPanel({
                       </button>
                       <button className="ghost" onClick={() => void check(run)}>
                         Check copies
+                      </button>
+                      <button
+                        className="ghost"
+                        onClick={() => void toggleHold(run)}
+                        disabled={holdingId === run.id}
+                      >
+                        {run.held ? "Release hold" : "Hold"}
                       </button>
                       <button
                         className="ghost"

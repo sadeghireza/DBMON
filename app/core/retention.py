@@ -145,9 +145,28 @@ def select_for_bucket_deletion(
     return expired
 
 
+def retained_ids(
+    runs: Sequence[RunSnapshot],
+    policy: BucketRetentionPolicy,
+    now: datetime | None = None,
+) -> set[int]:
+    """Return the successful runs that the policy keeps, held runs included."""
+    expired = {
+        run.run_id for run in select_for_bucket_deletion(runs, policy, now)
+    }
+    return {
+        run.run_id
+        for run in runs
+        if run.status in KEEP_STATUSES
+        and run.finished_at is not None
+        and (run.held or run.run_id not in expired)
+    }
+
+
 __all__ = [
     "BucketRetentionPolicy",
     "KEEP_STATUSES",
+    "retained_ids",
     "select_for_bucket_deletion",
     "select_for_deletion",
 ]

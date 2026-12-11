@@ -89,6 +89,14 @@ export function ArtifactsView() {
                       >
                         {row.held ? "Release hold" : "Hold"}
                       </button>
+                      {row.held && (
+                        <span className="row-sub">
+                          {row.held_by || "unknown"}
+                          {row.held_at
+                            ? ` · ${new Date(row.held_at).toLocaleDateString()}`
+                            : ""}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}

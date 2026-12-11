@@ -133,8 +133,8 @@ def test_dry_run_plans_deletes_but_changes_nothing(
     with Session(engine) as session:
         statuses = {run.status for run in session.exec(select(BackupRun)).all()}
         assert statuses == {RunStatus.VERIFIED.value}
-        kinds = [event.kind for event in session.exec(select(AuditEvent)).all()]
-        assert "retention_dry_run" in kinds
+        # A preview changes nothing, so it writes no audit row either.
+        assert session.exec(select(AuditEvent)).all() == []
 
 
 def test_apply_deletes_manifest_and_artifact(

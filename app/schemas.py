@@ -51,6 +51,10 @@ class RunRead(SQLModel):
     log_path: str | None = None
     error: str | None = None
     details: str | None = None
+    held: bool = False
+    held_by: str = ""
+    held_at: datetime | None = None
+    agent_cleanup: str = ""
 
 
 class ServerCreate(BaseModel):
@@ -196,6 +200,7 @@ class JobRead(SQLModel):
     oracle_directory: str | None = None
     oracle_file_prefix: str | None = None
     agent_delivery: str = "local"
+    retention_summary: str = ""
     enabled: bool = True
     created_at: datetime | None = None
 
@@ -280,12 +285,36 @@ class RetentionFileRead(BaseModel):
     finished_at: datetime | None = None
     size_bytes: int | None = None
     artifact_path: str = ""
+    reason: str = ""
 
 
 class RetentionPreviewRead(BaseModel):
     dry_run: bool = True
+    policy: str = ""
     files: list[RetentionFileRead] = Field(default_factory=list)
+    kept: list[RetentionFileRead] = Field(default_factory=list)
     bytes_freed: int = 0
+    bytes_kept: int = 0
+    agent_pending: list[int] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)
+
+
+class RetentionCleanupRead(BaseModel):
+    id: int
+    occurred_at: datetime
+    actor: str
+    message: str
+    policy_before: dict[str, object] = Field(default_factory=dict)
+    policy_after: dict[str, object] = Field(default_factory=dict)
+    removed_run_ids: list[int] = Field(default_factory=list)
+    bytes_freed: int = 0
+    skipped: list[str] = Field(default_factory=list)
+
+
+class RetentionCleanupResult(BaseModel):
+    removed_run_ids: list[int] = Field(default_factory=list)
+    bytes_freed: int = 0
+    agent_pending: list[int] = Field(default_factory=list)
     skipped: list[str] = Field(default_factory=list)
 
 
@@ -300,6 +329,8 @@ class ArtifactRead(BaseModel):
     sha256: str | None = None
     state: str = "unverified"
     held: bool = False
+    held_by: str = ""
+    held_at: datetime | None = None
     artifact_path: str | None = None
 
 

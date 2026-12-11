@@ -108,6 +108,10 @@ def to_read(run: BackupRun, job_name: str) -> RunRead:
         log_path=run.log_path,
         error=run.error,
         details=run.details,
+        held=run.held,
+        held_by=run.held_by,
+        held_at=run.held_at,
+        agent_cleanup=run.agent_cleanup,
     )
 
 
