@@ -51,11 +51,11 @@ PUBLIC_PATHS = frozenset(
         "/api/health",
         "/api/auth/login",
         "/api/agent/pair",
-        "/api/agent/jobs",
-        "/api/agent/runs",
-        "/api/agent/report",
     }
 )
+# Every agent endpoint authenticates its own bearer credential, so the session
+# guard lets the whole prefix through. Nothing under it reads a panel session.
+AGENT_PREFIX = "/api/agent/"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # A session started by the phone app may write only these paths. They touch
 # the phone's own push row or end the session, never stored data.
@@ -112,7 +112,7 @@ class AuthGuardMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
         protected = path.startswith("/api") or path.startswith("/m/api")
-        if not protected or path in PUBLIC_PATHS:
+        if not protected or path in PUBLIC_PATHS or path.startswith(AGENT_PREFIX):
             return await call_next(request)
 
         token = request.cookies.get(COOKIE_NAME, "")

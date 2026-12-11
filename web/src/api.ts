@@ -135,6 +135,7 @@ export interface Job {
   remote_keep_weekly: number;
   remote_keep_monthly: number;
   remote_keep_yearly: number;
+  agent_delivery: string;
   backup_kind: string;
   kind_label: string;
   parent_job_id: number | null;
@@ -278,6 +279,10 @@ export interface Agent {
   paired: boolean;
   last_seen_at: string | null;
   version: string;
+  host_name: string;
+  tls_fingerprint: string;
+  pin_sha256: string;
+  certificate_ok: boolean | null;
   created_at: string;
   jobs: string[];
 }
@@ -712,6 +717,11 @@ export const createAgent = (name: string) =>
   request<AgentCreated>("/api/agents", { method: "POST", body: body({ name }) });
 export const revokeAgent = (id: number) =>
   request<Agent>(`/api/agents/${id}/revoke`, { method: "POST" });
+export const setAgentPin = (id: number, pinSha256: string) =>
+  request<Agent>(`/api/agents/${id}/pin`, {
+    method: "POST",
+    body: body({ pin_sha256: pinSha256 }),
+  });
 
 export const setJobRemote = (id: number, remoteDestinationId: number | null) =>
   request<Job>(`/api/jobs/${id}/remote`, {

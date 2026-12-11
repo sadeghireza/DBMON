@@ -43,7 +43,23 @@ def create_agent(session: Session, name: str) -> tuple[Agent, str]:
     return agent, token
 
 
-def pair_agent(session: Session, token: str, version: str) -> tuple[Agent, str]:
+def normalize_fingerprint(value: str) -> str:
+    """Return a fingerprint as lowercase hex without colons."""
+    return value.replace(":", "").replace(" ", "").lower().strip()
+
+
+def certificate_ok(agent: Agent) -> bool | None:
+    """Compare the pin with the fingerprint the agent last reported."""
+    pin = normalize_fingerprint(agent.pin_sha256)
+    seen = normalize_fingerprint(agent.tls_fingerprint)
+    if not pin or not seen:
+        return None
+    return hmac.compare_digest(pin, seen)
+
+
+def pair_agent(
+    session: Session, token: str, version: str, host_name: str = ""
+) -> tuple[Agent, str]:
     """Exchange a valid pairing token for one agent credential."""
     digest = hash_token(token.strip())
     agent = session.exec(select(Agent).where(Agent.pairing_hash == digest)).first()
@@ -58,6 +74,7 @@ def pair_agent(session: Session, token: str, version: str) -> tuple[Agent, str]:
     agent.pairing_used_at = now
     agent.pairing_hash = ""
     agent.version = version[:50]
+    agent.host_name = host_name[:200]
     session.add(agent)
     session.commit()
     session.refresh(agent)
@@ -95,7 +112,9 @@ __all__ = [
     "AgentError",
     "InvalidPairing",
     "authenticate",
+    "certificate_ok",
     "create_agent",
+    "normalize_fingerprint",
     "hash_token",
     "pair_agent",
     "revoke_agent",

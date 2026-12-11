@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     missed_run_max_hours: float = 6.0
     agent_server_url: str = ""
     agent_token_file: str = "/var/lib/dbmon/agent.token"
+    agent_pin_sha256: str = ""
     agent_interval_seconds: int = 60
     ldap_url: str = ""
     ldap_base_dn: str = ""

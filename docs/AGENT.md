@@ -1,150 +1,113 @@
-# DBMON agent
+# The optional agent
 
-The agent runs a backup on the database server. It is for a server that DBMON
-cannot reach, for example a client site behind a firewall. The agent makes
-only outbound HTTPS connections. It opens no port and needs no inbound rule.
+Some client sites will not open a port to DBMON. The agent is a small program
+inside their network. It makes only outbound HTTPS connections to DBMON, takes
+its own jobs from the queue, runs the backup locally, and sends the result
+back. Nothing listens on an inbound port at the client.
 
-The agent is a second backup path. The central scheduler does not run a job
-that is assigned to an agent.
+## What leaves the client network
 
-## What the agent can do
+| Leaves | Stays |
+| --- | --- |
+| Job id, run id and status | Database rows, except the fingerprint counts |
+| Progress bytes, duration, size and SHA-256 | The dump or archive file, unless the job says upload |
+| The artifact, only when the job delivery is `upload` | Database password in a request, only for the job the site owns |
+| The manifest (tool version, fingerprint, artifact name) | Agent secret and TLS pin |
+| Agent version, host name and the server certificate fingerprint it saw | The 0600 secret file and the local dump folder |
 
-- Poll DBMON for the jobs assigned to it.
-- Read its database credential for a job, run the local `pg_dump` or Oracle
-  tool, and write the artifact and manifest to the destination in the job.
-- Report the run result, size, hash, paths and manifest back to DBMON.
+The server never sends a shell command, a script or a free-form argument. The
+agent validates every field of a job against a fixed list, and it refuses an
+unknown field or an unknown job type. Only the backup kinds that DBMON already
+knows can run.
 
-## What the agent cannot do
+## Outbound only
 
-- It cannot see another agent's jobs or runs.
-- It cannot work after it is revoked.
-- It cannot ask DBMON to run a job that is not assigned to it.
-- It does not open a listening socket, and it does not accept inbound
-  connections.
-- It does not send the database password anywhere except the local backup
-  command. The password is not written to its log.
+- One direction: the agent dials `https://<dbmon>` on port 443. The panel and
+  the database ports are never opened to DBMON.
+- The server certificate is verified against the system trust store. The
+  host name is checked.
+- A SHA-256 pin is optional. It goes in `DBMON_AGENT_PIN_SHA256` or
+  `--pin-sha256`. When the pin and the certificate differ, the agent refuses
+  the call and the panel shows "The server certificate does NOT match the pin."
+- A failed poll waits with exponential backoff (5 s, 10 s, 20 s … up to
+  300 s, with jitter). It is never a tight loop.
+- A `401` stops the agent: the credential was revoked or is no longer valid.
 
-## 1. Install
+## Enrolment
 
-Use the same Python version as DBMON (3.11 or later). The agent only needs
-the database client tools that `dbmon backup` already uses.
+1. The super admin opens **Agents** in the panel, enters a site name and gets
+   a one-time token. The token is shown once and expires after one hour.
+2. The installer takes that token as its only input. It writes the token to
+   the secret file and starts the service.
+3. On the first poll the agent exchanges the token for its own long-lived
+   secret. The server clears the token hash, so the token cannot be used again.
+4. The agent stores the secret in a file with mode 0600. On Windows the file
+   has an ACL for `SYSTEM` and `Administrators` only.
+5. The site page shows connected or waiting, the version, the host name and
+   the last heartbeat.
 
-```bash
-sudo useradd --system --home /opt/dbmon-agent --shell /usr/sbin/nologin dbmon-agent
-sudo mkdir -p /opt/dbmon-agent /var/lib/dbmon
-sudo chown -R dbmon-agent:dbmon-agent /opt/dbmon-agent /var/lib/dbmon
+## Install
+
+Linux, as root:
+
+```sh
+sudo deploy/agent/install-linux.sh dbmon_pair_...
 ```
 
-Copy the DBMON code to `/opt/dbmon-agent`, then:
+The script creates the `dbmon-agent` service account, `/var/lib/dbmon-agent`,
+`/etc/dbmon-agent/agent.env` (0640), the token file (0600), and
+`dbmon-agent.service`. It enables and starts the unit.
 
-```bash
-cd /opt/dbmon-agent
-python3 -m venv .venv
-.venv/bin/pip install .
+Uninstall:
+
+```sh
+sudo deploy/agent/uninstall-linux.sh
 ```
 
-Create `/opt/dbmon-agent/agent.env`:
+Windows, in an elevated PowerShell:
 
-```bash
-DBMON_AGENT_SERVER_URL=https://dbmon.example.com
-DBMON_AGENT_TOKEN_FILE=/var/lib/dbmon/agent.token
-DBMON_AGENT_INTERVAL_SECONDS=60
-DBMON_WORKDIR=/var/lib/dbmon/work
-DBMON_LOG_DIR=/var/lib/dbmon/logs
-DBMON_PG_DUMP_PATH_16=/usr/lib/postgresql/16/bin/pg_dump
-DBMON_PG_RESTORE_PATH_16=/usr/lib/postgresql/16/bin/pg_restore
+```powershell
+.\deploy\agent\install-windows.ps1 -Token dbmon_pair_...
 ```
 
-Protect the file and the token directory:
+The script uses NSSM. It creates the `DBMONAgent` service, writes
+`C:\ProgramData\DBMON\agent.token` with an ACL for `SYSTEM` and
+`Administrators`, and starts the service. Uninstall with
+`deploy\agent\uninstall-windows.ps1`.
 
-```bash
-sudo chmod 600 /opt/dbmon-agent/agent.env
-sudo chown dbmon-agent:dbmon-agent /opt/dbmon-agent/agent.env
-sudo chmod 700 /var/lib/dbmon
-```
+The service account needs the database client tools and the same least
+privilege as a direct backup: `pg_dump`/`pg_restore` for PostgreSQL, `expdp`
+and `impdp` for Oracle, `sqlcmd` for SQL Server, the MySQL client tools, or
+the MongoDB tools. It needs no inbound firewall rule.
 
-The agent never needs `DBMON_FIELD_KEY` or a database URL. It does not read
-the DBMON database.
+## Work, lease and stop
 
-## 2. systemd unit
+- The agent polls `/api/agent/jobs` and sees only jobs assigned to its site.
+- `POST /api/agent/runs` claims one job with a lease. A second claim on the
+  same job is refused with `409` while the lease is live. A crashed agent
+  loses its lease when it expires.
+- One job runs at a time. The agent reports byte progress, and the server
+  returns any `stop` or `kill` request. The agent stops at the next safe point
+  and reports `stopped`.
+- Uploads are chunked. Each chunk carries its offset, and the server appends
+  at that offset. A retry asks `GET /api/agent/uploads/<id>` for the current
+  offset and resumes. The complete call checks the size and SHA-256 before the
+  bytes enter the artifact store. A bad checksum is refused.
+- With delivery `local`, the file stays in the dump folder on the agent host
+  and the run records that path.
 
-The shipped unit is `deploy/systemd/dbmon-agent.service`. It runs as root by
-default, like the DBMON units, so a fresh server needs no extra account. Add
-`User=dbmon-agent` and `Group=dbmon-agent` if you created that user.
+## Revoke
 
-```bash
-sudo cp deploy/systemd/dbmon-agent.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable dbmon-agent
-```
+Panel: **Agents → Revoke**. The credential hash is dropped, so the next poll
+is refused with `401`. The agent stops. Then run the uninstall script on the
+client host to remove the unit, the secret and the folder. Revoke first: the
+uninstall alone does not stop an old copy that still holds a valid secret.
 
-Do not start it yet. Pair it first.
+## Limits
 
-## 3. Firewall rule
-
-Allow only outbound HTTPS. Do not add an inbound rule for DBMON.
-
-```bash
-sudo ufw default deny incoming
-sudo ufw default allow outgoing
-sudo ufw allow out 443/tcp
-sudo ufw enable
-```
-
-If the DBMON URL uses a non-standard port, allow only that outbound port.
-The agent also needs the database port, usually on localhost or the LAN, for
-the backup command.
-
-## 4. Pair the agent
-
-1. In the panel, open **Agents** and press **Create agent**. Give it the site
-   name, for example `site-a`.
-2. Copy the pairing token now. It is shown once and expires after one hour.
-3. On the database server, save the token in a protected file:
-
-```bash
-sudo install -m 600 -o dbmon-agent -g dbmon-agent /dev/null /var/lib/dbmon/agent.token
-sudo -u dbmon-agent tee /var/lib/dbmon/agent.token >/dev/null <<'TOKEN'
-dbmon_pair_replace-with-the-real-token
-TOKEN
-```
-
-4. Run one poll. The agent exchanges the pairing token for its own credential,
-   saves it in the same file and starts polling:
-
-```bash
-sudo -u dbmon-agent /opt/dbmon-agent/.venv/bin/dbmon agent run --once
-```
-
-Expected output: `Paired with https://dbmon.example.com...` then
-`Poll finished: jobs=0`.
-
-5. Start the service:
-
-```bash
-sudo systemctl start dbmon-agent
-sudo journalctl -u dbmon-agent -f
-```
-
-6. Open **Jobs**, edit a job and set **Run by** to the agent. The job storage
-   destination must be a path on the agent host, for example
-   `/var/lib/dbmon/backups`. The central scheduler skips this job.
-
-## 5. Revoke an agent
-
-Open **Agents** and press **Revoke**. The next poll returns 401 and the agent
-stops. The service stays stopped until you pair a new agent.
-
-To pair again, create a new agent token or a new agent, put the new token in
-the token file, and restart the service.
-
-## 6. Limits
-
-- One job per agent is handled at a time, one after another.
-- The agent writes the artifact and its manifest locally or to the destination
-  in the job. The server does not delete agent artifacts. Apply retention on
-  the agent side or with a separate policy.
-- The run history and alerts are still on the DBMON server. A failed agent
-  run sends the normal alerts.
-- The agent credential is a random token. DBMON stores only its SHA-256 hash.
-  The pairing token is also stored as a hash and it is single use.
+- A sharded cluster and a client proxy that blocks outbound 443 both need
+  local changes. The agent cannot help there.
+- The agent does not open a tunnel and does not forward a port.
+- The server cannot start a job on an agent. The agent polls.
+- A stop takes effect at the next progress report or chunk boundary, not in
+  the middle of a database dump.

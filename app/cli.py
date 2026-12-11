@@ -138,6 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     agent_run = agent_sub.add_parser("run", help="Pair if needed, then poll for jobs")
     agent_run.add_argument("--server-url", help="DBMON base URL, for example https://dbmon.example.com")
     agent_run.add_argument("--token-file", help="Pairing token or saved credential file")
+    agent_run.add_argument("--pin-sha256", help="Expected server certificate SHA-256")
     agent_run.add_argument("--interval", type=int, help="Seconds between polls")
     agent_run.add_argument("--once", action="store_true", help="Poll once and exit")
     agent_run.add_argument("--workdir")
@@ -474,12 +475,13 @@ def scheduler_run_command(args: argparse.Namespace) -> int:
 
 
 def agent_run_command(args: argparse.Namespace, settings: Settings) -> int:
-    """Pair the agent if needed, then poll for and run its jobs."""
+    """Pair the agent if needed, then poll with backoff and run one job."""
+    import socket
     import time
     from urllib.parse import urlparse
 
     from app import __version__
-    from app.services.agent_client import AgentClient, AgentHttpError
+    from app.services.agent_client import AgentClient, AgentHttpError, backoff_delay
     from app.services.agent_runner import run_agent_once
     from app.services.agents import PAIRING_PREFIX
 
@@ -496,10 +498,11 @@ def agent_run_command(args: argparse.Namespace, settings: Settings) -> int:
         print(f"Error: token file {token_path} was not found.", file=sys.stderr)
         return 2
     token = token_path.read_text(encoding="utf-8").strip()
-    client = AgentClient(server_url, token, version=__version__)
+    pin = args.pin_sha256 or settings.agent_pin_sha256
+    client = AgentClient(server_url, token, version=__version__, pin_sha256=pin)
     if token.startswith(PAIRING_PREFIX):
         try:
-            credential = client.pair(token)
+            credential = client.pair(token, socket.gethostname())
         except AgentHttpError as exc:
             print(f"Error: pairing failed: {exc}", file=sys.stderr)
             return 1
@@ -512,18 +515,23 @@ def agent_run_command(args: argparse.Namespace, settings: Settings) -> int:
     if args.log_dir:
         settings = settings.model_copy(update={"log_dir": args.log_dir})
     interval = args.interval or settings.agent_interval_seconds
+    failures = 0
     while True:
+        wait = interval
         try:
             count = run_agent_once(client, settings)
         except AgentHttpError as exc:
             print(f"Poll failed: {exc}", file=sys.stderr)
             if exc.status == 401:
                 return 1
+            failures += 1
+            wait = backoff_delay(failures, base=max(1.0, interval / 6), cap=300.0)
         else:
+            failures = 0
             print(f"Poll finished: jobs={count}", flush=True)
         if args.once:
             return 0
-        time.sleep(interval)
+        time.sleep(wait)
 
 
 def rotate_secret_values(args: argparse.Namespace, settings: Settings) -> int:

@@ -195,6 +195,7 @@ class JobRead(SQLModel):
     oracle_remap_tablespace: str | None = None
     oracle_directory: str | None = None
     oracle_file_prefix: str | None = None
+    agent_delivery: str = "local"
     enabled: bool = True
     created_at: datetime | None = None
 
@@ -229,6 +230,7 @@ class JobWrite(BaseModel):
     oracle_remap_tablespace: str | None = Field(default=None, max_length=128)
     oracle_directory: str | None = Field(default=None, max_length=128)
     oracle_file_prefix: str | None = Field(default=None, max_length=64)
+    agent_delivery: str = Field(default="local", pattern="^(local|upload)$")
     enabled: bool = True
 
 
@@ -407,6 +409,10 @@ class AgentRead(BaseModel):
     paired: bool
     last_seen_at: datetime | None = None
     version: str = ""
+    host_name: str = ""
+    tls_fingerprint: str = ""
+    pin_sha256: str = ""
+    certificate_ok: bool | None = None
     created_at: datetime
     jobs: list[str] = Field(default_factory=list)
 
@@ -423,6 +429,11 @@ class AgentCreate(BaseModel):
 class AgentPair(BaseModel):
     token: str = Field(min_length=10, max_length=200)
     version: str = Field(default="", max_length=50)
+    host_name: str = Field(default="", max_length=200)
+
+
+class AgentPin(BaseModel):
+    pin_sha256: str = Field(default="", pattern="^([0-9a-f]{64})?$")
 
 
 class AgentPaired(BaseModel):
@@ -512,6 +523,9 @@ class AgentJobRead(BaseModel):
     database: str
     username: str
     password: str = Field(repr=False)
+    oracle_directory: str = ""
+    oracle_file_prefix: str = ""
+    agent_delivery: str = "local"
 
 
 class AgentStart(BaseModel):
@@ -525,7 +539,48 @@ class AgentCleanupItem(BaseModel):
 
 class AgentStartRead(BaseModel):
     run_id: int
+    lease_seconds: int = 0
     cleanup: list[AgentCleanupItem] = Field(default_factory=list)
+
+
+class AgentProgress(BaseModel):
+    run_id: int = Field(ge=1)
+    bytes_written: int = Field(ge=0)
+
+
+class AgentProgressRead(BaseModel):
+    run_id: int
+    progress_bytes: int = 0
+    stop_requested: str = ""
+
+
+class AgentControl(BaseModel):
+    action: str = Field(pattern="^(stop|kill)$")
+
+
+class AgentUploadCreate(BaseModel):
+    run_id: int = Field(ge=1)
+    artifact_name: str = Field(min_length=1, max_length=200)
+    size_bytes: int = Field(ge=0)
+    sha256: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class AgentUploadRead(BaseModel):
+    upload_id: str
+    offset: int = 0
+    size_bytes: int = 0
+
+
+class AgentUploadFinish(BaseModel):
+    manifest: dict | None = None
+
+
+class AgentUploadDone(BaseModel):
+    artifact_name: str
+    artifact_path: str
+    manifest_path: str
+    size_bytes: int
+    sha256: str
 
 
 class AgentCleanupAck(BaseModel):
@@ -534,7 +589,7 @@ class AgentCleanupAck(BaseModel):
 
 class AgentReport(BaseModel):
     run_id: int = Field(ge=1)
-    status: str = Field(pattern="^(verified|verified_remote|failed|timed_out)$")
+    status: str = Field(pattern="^(verified|verified_remote|failed|timed_out|stopped)$")
     size_bytes: int | None = Field(default=None, ge=0)
     sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     artifact_path: str | None = Field(default=None, max_length=2000)

@@ -107,6 +107,7 @@ interface JobFormState {
   oracle_remap_tablespace: string;
   oracle_directory: string;
   oracle_file_prefix: string;
+  agent_delivery: string;
   schedule_cron: string;
   timezone: string;
   storage_target: string;
@@ -142,6 +143,7 @@ function emptyJob(servers: Server[], destinations: Destination[]): JobFormState 
     oracle_remap_tablespace: "",
     oracle_directory: pick?.engine === "oracle" ? "DATA_PUMP_DIR" : "",
     oracle_file_prefix: "",
+    agent_delivery: "local",
     schedule_cron: "0 2 * * *",
     timezone: "Asia/Tehran",
     storage_target: destinations.find((row) => row.kind === "local")?.path ?? "",
@@ -177,6 +179,7 @@ function jobFormState(row: Job): JobFormState {
     oracle_remap_tablespace: row.oracle_remap_tablespace ?? "",
     oracle_directory: row.oracle_directory ?? "",
     oracle_file_prefix: row.oracle_file_prefix ?? "",
+    agent_delivery: row.agent_delivery || "local",
     schedule_cron: row.schedule_cron,
     timezone: row.timezone,
     storage_target: row.storage_target,
@@ -213,6 +216,7 @@ function toJobInput(form: JobFormState): JobInput {
     oracle_remap_tablespace: form.oracle_remap_tablespace.trim() || null,
     oracle_directory: form.oracle_directory.trim().toUpperCase() || null,
     oracle_file_prefix: form.oracle_file_prefix.trim() || null,
+    agent_delivery: form.agent_delivery,
     schedule_cron: form.schedule_cron.trim(),
     timezone: form.timezone.trim(),
     storage_target: form.storage_target.trim(),
@@ -531,6 +535,21 @@ function JobEditor({
                 ))}
             </select>
           </Field>
+          {form.agent_id && (
+            <Field
+              label="Artifact delivery"
+              hint="Upload copies the file to DBMON storage. Local keeps it on the agent host."
+              wide
+            >
+              <select
+                value={form.agent_delivery}
+                onChange={(event) => set("agent_delivery", event.target.value)}
+              >
+                <option value="local">Leave it on the agent host</option>
+                <option value="upload">Upload it to DBMON storage</option>
+              </select>
+            </Field>
+          )}
           <Field label="Database" hint="From the selected server." wide>
             <input className="mono" value={selectedServer?.database ?? ""} readOnly />
           </Field>
@@ -1327,7 +1346,7 @@ export function JobsTab() {
                   <p className="row-meta">
                     {row.server_name || `server ${row.server_id}`} · {row.server_database} ·{" "}
                     <span className="mono">{row.schedule_cron}</span> ({row.timezone}) ·{" "}
-                    {row.agent_name ? `agent ${row.agent_name}` : "server"}
+                    {row.agent_name ? `agent ${row.agent_name}` : "direct"}
                   </p>
                   <p className="row-meta mono">{row.storage_target}</p>
                   {row.parent_name && (

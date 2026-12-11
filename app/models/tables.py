@@ -63,6 +63,9 @@ class Agent(SQLModel, table=True):
     revoked: bool = Field(default=False)
     last_seen_at: datetime | None = None
     version: str = Field(default="")
+    host_name: str = Field(default="")
+    tls_fingerprint: str = Field(default="")
+    pin_sha256: str = Field(default="")
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -107,6 +110,7 @@ class BackupJob(SQLModel, table=True):
     oracle_remap_tablespace: str | None = Field(default=None)
     oracle_directory: str | None = Field(default=None)
     oracle_file_prefix: str | None = Field(default=None)
+    agent_delivery: str = Field(default="local")
     enabled: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
 
@@ -135,6 +139,8 @@ class BackupRun(SQLModel, table=True):
     log_path: str | None = None
     error: str | None = None
     details: str | None = Field(default=None)
+    progress_bytes: int | None = Field(default=None)
+    stop_requested: str = Field(default="")
     held: bool = Field(default=False)
 
 

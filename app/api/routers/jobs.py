@@ -57,7 +57,8 @@ JOB_FIELDS = (
     "keep_yearly", "size_cap_gb", "remote_retention_days",
     "remote_retention_copies", "remote_keep_daily", "remote_keep_weekly",
     "remote_keep_monthly", "remote_keep_yearly", "oracle_remap_schema",
-    "oracle_remap_tablespace", "oracle_directory", "oracle_file_prefix", "enabled",
+    "oracle_remap_tablespace", "oracle_directory", "oracle_file_prefix",
+    "agent_delivery", "enabled",
 )
 ORACLE_DIRECTORY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_$#]{0,127}$")
 ORACLE_PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{0,64}$")
@@ -108,6 +109,7 @@ def to_read(session: Session, row: BackupJob) -> JobRead:
         oracle_remap_tablespace=row.oracle_remap_tablespace,
         oracle_directory=row.oracle_directory,
         oracle_file_prefix=row.oracle_file_prefix,
+        agent_delivery=row.agent_delivery,
         enabled=row.enabled,
         created_at=row.created_at,
     )
@@ -296,6 +298,7 @@ def _apply(row: BackupJob, payload: JobCreate | JobUpdate) -> None:
     row.oracle_remap_tablespace = (payload.oracle_remap_tablespace or "").strip() or None
     row.oracle_directory = (payload.oracle_directory or "").strip() or None
     row.oracle_file_prefix = (payload.oracle_file_prefix or "").strip() or None
+    row.agent_delivery = payload.agent_delivery
     row.enabled = payload.enabled
 
 

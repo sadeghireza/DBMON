@@ -8,9 +8,15 @@ from sqlmodel import Session, select
 from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error
 from app.config import Settings
-from app.models import Agent, BackupJob
-from app.schemas import AgentCreate, AgentCreated, AgentRead
-from app.services.agents import create_agent, revoke_agent
+from app.models import Agent, BackupJob, BackupRun
+from app.schemas import (
+    AgentControl,
+    AgentCreate,
+    AgentCreated,
+    AgentPin,
+    AgentRead,
+)
+from app.services.agents import certificate_ok, create_agent, normalize_fingerprint, revoke_agent
 from app.services.audit import actor_from_request, audit_changes, model_values
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
@@ -25,6 +31,10 @@ def to_read(session: Session, agent: Agent) -> AgentRead:
         paired=agent.credential_hash is not None,
         last_seen_at=agent.last_seen_at,
         version=agent.version,
+        host_name=agent.host_name,
+        tls_fingerprint=agent.tls_fingerprint,
+        pin_sha256=agent.pin_sha256,
+        certificate_ok=certificate_ok(agent),
         created_at=agent.created_at,
         jobs=[job.name for job in jobs],
     )
@@ -92,3 +102,57 @@ def revoke(
         timezone=settings.local_timezone,
     )
     return to_read(session, result)
+
+
+@router.post("/{agent_id}/pin", response_model=AgentRead)
+def set_pin(
+    agent_id: int,
+    payload: AgentPin,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+):
+    """Set or clear the certificate fingerprint the agent must see."""
+    agent = session.get(Agent, agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found.")
+    before = {"pin_sha256": agent.pin_sha256}
+    agent.pin_sha256 = normalize_fingerprint(payload.pin_sha256)
+    session.add(agent)
+    session.commit()
+    session.refresh(agent)
+    audit_changes(
+        session,
+        action="update",
+        entity_type="agent",
+        entity_id=agent.id,
+        entity_name=agent.name,
+        before=before,
+        after={"pin_sha256": agent.pin_sha256},
+        actor=actor_from_request(request),
+        timezone=settings.local_timezone,
+    )
+    return to_read(session, agent)
+
+
+@router.post("/runs/{run_id}/control", response_model=AgentRead)
+def control_run(
+    run_id: int,
+    payload: AgentControl,
+    agent_id: int,
+    session: Session = Depends(get_session),
+):
+    """Ask an agent to stop or kill one of its runs at the next safe point."""
+    agent = session.get(Agent, agent_id)
+    if agent is None or agent.revoked:
+        raise HTTPException(status_code=404, detail="Agent not found.")
+    run = session.get(BackupRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    job = session.get(BackupJob, run.job_id)
+    if job is None or job.agent_id != agent.id:
+        raise HTTPException(status_code=404, detail="Run not found for this agent.")
+    run.stop_requested = payload.action
+    session.add(run)
+    session.commit()
+    return to_read(session, agent)
