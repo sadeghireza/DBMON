@@ -35,6 +35,10 @@ from app.core.health import HealthIssue, HealthReport, check_size
 from app.services.backup_kinds import BackupKind, kinds_for_engine
 
 ProgressCallback = Callable[[int], None]
+NO_LOCATION_MESSAGE = (
+    "This engine streams the dump to DBMON storage, so no path on the database "
+    "server is needed."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +62,20 @@ class RestoreOutcome:
     duration_seconds: float
 
 
+@dataclass(frozen=True, slots=True)
+class LocationReport:
+    """Result of one backup location check on the target server.
+
+    ``message`` is one plain English sentence. It never holds a password or a
+    class name, so it can go straight into a run record or the panel.
+    """
+
+    ok: bool
+    message: str
+    path: str = ""
+    free_bytes: int | None = None
+
+
 class EngineAdapter(ABC):
     """One database engine, bound to one tool version."""
 
@@ -66,6 +84,19 @@ class EngineAdapter(ABC):
     @abstractmethod
     def discover_tools(self) -> Toolchain:
         """Return the resolved tool paths for this engine version."""
+
+    def check_location(
+        self,
+        server: DatabaseServer,
+        credential: DatabaseCredential,
+        directory: str = "",
+    ) -> LocationReport:
+        """Check where a dump will be written on the target server.
+
+        The default says that this engine streams the dump to DBMON storage,
+        so no path on the database server is needed.
+        """
+        return LocationReport(ok=True, message=NO_LOCATION_MESSAGE)
 
     @abstractmethod
     def detect_version(self) -> str:
@@ -206,6 +237,8 @@ __all__ = [
     "BackupKind",
     "Capabilities",
     "EngineAdapter",
+    "LocationReport",
+    "NO_LOCATION_MESSAGE",
     "ProgressCallback",
     "RestoreOutcome",
     "StorageAdapter",

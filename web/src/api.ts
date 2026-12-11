@@ -116,6 +116,8 @@ export interface Job {
   parallel_jobs: number;
   oracle_remap_schema: string | null;
   oracle_remap_tablespace: string | null;
+  oracle_directory: string | null;
+  oracle_file_prefix: string | null;
   enabled: boolean;
   created_at: string | null;
 }
@@ -132,6 +134,13 @@ export type JobInput = Omit<
   | "chain_reason"
   | "created_at"
 >;
+
+export interface LocationCheckResult {
+  ok: boolean;
+  message: string;
+  path: string;
+  free_bytes: number | null;
+}
 
 export interface BackupKind {
   key: string;
@@ -553,6 +562,15 @@ export const fetchBackupKinds = (engine: string) =>
   request<BackupKind[]>(`/api/jobs/kinds?engine=${encodeURIComponent(engine)}`);
 export const validateJob = (input: JobInput) =>
   request<JobValidation>("/api/jobs/validate", { method: "POST", body: body(input) });
+export const checkJobLocation = (input: {
+  server_id: number;
+  directory: string;
+  prefix: string;
+}) =>
+  request<LocationCheckResult>("/api/jobs/location/check", {
+    method: "POST",
+    body: body(input),
+  });
 export const duplicateJob = (id: number) =>
   request<Job>("/api/jobs/${id}/duplicate", { method: "POST" });
 export const fetchRetentionPlan = (id: number) =>

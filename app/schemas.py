@@ -144,6 +144,19 @@ class TestResult(BaseModel):
     message: str
 
 
+class LocationCheckRequest(BaseModel):
+    server_id: int = Field(ge=1)
+    directory: str = Field(default="", max_length=128)
+    prefix: str = Field(default="", max_length=64)
+
+
+class LocationCheckRead(BaseModel):
+    ok: bool
+    message: str
+    path: str = ""
+    free_bytes: int | None = None
+
+
 class JobRead(SQLModel):
     id: int
     name: str
@@ -180,6 +193,8 @@ class JobRead(SQLModel):
     remote_keep_yearly: int = 4
     oracle_remap_schema: str | None = None
     oracle_remap_tablespace: str | None = None
+    oracle_directory: str | None = None
+    oracle_file_prefix: str | None = None
     enabled: bool = True
     created_at: datetime | None = None
 
@@ -212,6 +227,8 @@ class JobWrite(BaseModel):
     remote_keep_yearly: int = Field(default=4, ge=0, le=1000)
     oracle_remap_schema: str | None = Field(default=None, max_length=128)
     oracle_remap_tablespace: str | None = Field(default=None, max_length=128)
+    oracle_directory: str | None = Field(default=None, max_length=128)
+    oracle_file_prefix: str | None = Field(default=None, max_length=64)
     enabled: bool = True
 
 

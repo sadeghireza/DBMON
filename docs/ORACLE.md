@@ -45,14 +45,47 @@ DBMON_ORACLE_ALLOW_SYSDBA=0
 - `TNS_ADMIN` is passed to the child process. Set
   `DBMON_ORACLE_CONNECT_IDENTIFIER` to a tnsnames alias when one is used.
   Without it DBMON uses `host:port/service_name`.
-- `DBMON_ORACLE_DUMP_PATH` is the local path of the Oracle DIRECTORY object.
-  DBMON reads the expdp log there and packs the dump files from there. A
-  backup fails with a clear message when it is empty.
+- `DBMON_ORACLE_DUMP_PATH` is only a **default** for the local path of the
+  dump folder, used when the job has no DIRECTORY object and the database
+  reports no path. The job value wins. See the next section.
 - `DBMON_ORACLE_OWNERS` selects the schemas for `SCHEMAS=` and for the
   fingerprint. Empty means a full export (`FULL=Y`), which needs
   `EXP_FULL_DATABASE`. With owners set, plain `SELECT` grants are enough.
 - `DBMON_ORACLE_COMPRESSION` empty, `BASIC` or `ALL`. Empty sends no
   `COMPRESSION` parameter.
+
+## Backup location on the target server
+
+DBMON never assumes one dump path for every client. The job names its own
+Oracle DIRECTORY object, and the database says which OS path that object
+points to. Each client server can therefore keep its own path.
+
+- **Oracle DIRECTORY object** (required for an Oracle job): the name that
+  `expdp` gets as `DIRECTORY=`. DBMON reads its path from `ALL_DIRECTORIES`.
+- **File-name prefix** (optional): a short prefix before the run timestamp,
+  for example `nightly`. The dump file becomes `dbmon_nightly_<stamp>.dmp`.
+- The environment value `DBMON_ORACLE_DIRECTORY_OBJECT` and the path
+  `DBMON_ORACLE_DUMP_PATH` are defaults for an old row or a CLI job. A value
+  in the job always wins.
+- **PostgreSQL**: the job form shows no such field, because `pg_dump` streams
+the dump to DBMON storage. No path is needed on the database server.
+- **SQL Server**: the section is left out until that adapter arrives.
+
+### Check location
+
+The **Check location** button in the job form, and the same check before
+every run, does this:
+
+1. reads the OS path from `ALL_DIRECTORIES` for the given name;
+2. checks that the job account has `READ` and `WRITE` on the directory, from
+   `USER_TAB_PRIVS` or `ROLE_TAB_PRIVS`;
+3. checks that the path exists on the DBMON host and that DBMON can write
+   there, and reports the free space.
+
+A failure is one plain English sentence with the fix, for example "The
+directory ORA_DUMP does not exist for this account, so create it with CREATE
+DIRECTORY or pick another one." A failed check before a run fails the run
+with that same sentence in the run record, before `expdp` starts.
 
 ## A job for Oracle
 
@@ -62,6 +95,7 @@ DBMON_ORACLE_ALLOW_SYSDBA=0
 2. Add an Oracle server with **Restore test target** ticked. A restore test
    only runs on that server, never on the source.
 3. Create a job and pick the Oracle server. The job needs:
+   - the **Oracle DIRECTORY object** that holds its dump files,
    - backup kind **Data Pump export** (or **Metadata only**),
    - a schedule and a storage destination,
    - **Parallel workers** (`PARALLEL`),
@@ -75,7 +109,8 @@ The dump files and the expdp log are packed into one `.tar.gz`. The archive
 goes through the normal destination, manifest, hash and remote-copy code. The
 run row keeps the Data Pump facts as JSON in `backup_runs.details`: the client
 name, the exit status, the master table name, the DIRECTORY object, the name
-and byte count of every dump and log file, and the duration.
+and byte count of every dump and log file, and the duration. The details
+also name the DIRECTORY object that the job used.
 
 `REUSE_DUMPFILES=NO` is always sent, and the dump file name carries a
 timestamp, so two runs can never overwrite each other.

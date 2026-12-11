@@ -29,7 +29,9 @@ test suite. SQL Server and MongoDB are later pieces.
 - FastAPI: `/api/health`, `/api/servers`, `/api/runs`.
 - React + Vite panel source that lists servers and runs.
 - Alembic migrations for the full schema.
-- Oracle 19c, 21c and 23ai backup through `expdp`, a read-only fingerprint,
+- Oracle 19c, 21c and 23ai backup through `expdp`. The job names its own
+  Oracle DIRECTORY object and DBMON checks it before every run; the
+  environment path is only a default. Also a read-only fingerprint,
   a restore test into a throwaway schema on a separate test server, and a
   compatibility table in the panel and in `docs/ORACLE.md`. 11g and 12c are
   read-only best effort.

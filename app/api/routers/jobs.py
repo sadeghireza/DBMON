@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -10,10 +11,12 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
+from app.adapters.base import NO_LOCATION_MESSAGE
 from app.adapters.storage.factory import build_storage
 from app.api.deps import get_app_settings, get_session
 from app.api.validation import field_error, field_errors
 from app.config import Settings
+from app.core.enums import Engine
 from app.core.errors import DbmonError
 from app.core.schedule import CronExpression, InvalidCron, next_runs
 from app.models import Agent, BackupJob, BackupRun, Destination, Server
@@ -24,6 +27,8 @@ from app.schemas import (
     JobRemoteUpdate,
     JobUpdate,
     JobValidationRead,
+    LocationCheckRead,
+    LocationCheckRequest,
     RetentionFileRead,
     RetentionPlanRead,
     RetentionPreviewRead,
@@ -49,8 +54,10 @@ JOB_FIELDS = (
     "keep_yearly", "size_cap_gb", "remote_retention_days",
     "remote_retention_copies", "remote_keep_daily", "remote_keep_weekly",
     "remote_keep_monthly", "remote_keep_yearly", "oracle_remap_schema",
-    "oracle_remap_tablespace", "enabled",
+    "oracle_remap_tablespace", "oracle_directory", "oracle_file_prefix", "enabled",
 )
+ORACLE_DIRECTORY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_$#]{0,127}$")
+ORACLE_PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{0,64}$")
 
 
 def to_read(session: Session, row: BackupJob) -> JobRead:
@@ -96,6 +103,8 @@ def to_read(session: Session, row: BackupJob) -> JobRead:
         remote_keep_yearly=row.remote_keep_yearly,
         oracle_remap_schema=row.oracle_remap_schema,
         oracle_remap_tablespace=row.oracle_remap_tablespace,
+        oracle_directory=row.oracle_directory,
+        oracle_file_prefix=row.oracle_file_prefix,
         enabled=row.enabled,
         created_at=row.created_at,
     )
@@ -181,6 +190,23 @@ def _validate(
         and payload.keep_yearly == 0
     ):
         errors["keep_daily"] = "Keep at least one retention bucket."
+    directory = (payload.oracle_directory or "").strip()
+    prefix = (payload.oracle_file_prefix or "").strip()
+    if server is not None and server.engine == "oracle":
+        if not directory:
+            errors["oracle_directory"] = (
+                "An Oracle job needs the DIRECTORY object name of its backup location."
+            )
+        elif not ORACLE_DIRECTORY_PATTERN.match(directory):
+            errors["oracle_directory"] = (
+                "Use letters, digits, underscores, dollar signs and hash signs only."
+            )
+    elif directory and server is not None and server.engine != "oracle":
+        errors["oracle_directory"] = "Only an Oracle job has an Oracle DIRECTORY."
+    if prefix and not ORACLE_PREFIX_PATTERN.match(prefix):
+        errors["oracle_file_prefix"] = (
+            "Use letters, digits, dot, dash and underscore only, up to 64 characters."
+        )
     if server is not None:
         kind = kind_for(server.engine, payload.backup_kind)
         if kind is None:
@@ -231,6 +257,8 @@ def _apply(row: BackupJob, payload: JobCreate | JobUpdate) -> None:
     row.remote_keep_yearly = payload.remote_keep_yearly
     row.oracle_remap_schema = (payload.oracle_remap_schema or "").strip() or None
     row.oracle_remap_tablespace = (payload.oracle_remap_tablespace or "").strip() or None
+    row.oracle_directory = (payload.oracle_directory or "").strip().upper() or None
+    row.oracle_file_prefix = (payload.oracle_file_prefix or "").strip() or None
     row.enabled = payload.enabled
 
 
@@ -327,6 +355,44 @@ def validate_job(
         )
     )
     return JobValidationRead(ok=not errors, errors=errors, checks=checks)
+
+
+@router.post("/location/check", response_model=LocationCheckRead)
+def check_location(
+    payload: LocationCheckRequest,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+) -> LocationCheckRead:
+    """Check a job backup location before anything runs. It writes no row."""
+    server = session.get(Server, payload.server_id)
+    if server is None:
+        return LocationCheckRead(
+            ok=False, message="Choose a registered server, so the check has a target."
+        )
+    if server.engine != Engine.ORACLE.value:
+        return LocationCheckRead(ok=True, message=NO_LOCATION_MESSAGE)
+    if server.credential_ref is None:
+        return LocationCheckRead(
+            ok=False,
+            message="This server has no stored password, so add one before the check.",
+        )
+    try:
+        credential = load_credential(
+            session, SecretCipher.from_environment(), server.credential_ref
+        )
+        adapter = build_adapter(server, settings)
+        report = adapter.check_location(
+            server_to_domain(server), credential, payload.directory
+        )
+    except (DbmonError, OSError, ValueError) as exc:
+        message = " ".join(str(exc).split())[:400]
+        return LocationCheckRead(ok=False, message=message)
+    return LocationCheckRead(
+        ok=report.ok,
+        message=report.message,
+        path=report.path,
+        free_bytes=report.free_bytes,
+    )
 
 
 @router.get("/{job_id}/retention-plan", response_model=RetentionPlanRead)

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   ApiError,
+  checkJobLocation,
   createJob,
   deleteJob,
   duplicateJob,
@@ -21,6 +22,7 @@ import {
   type Job,
   type JobInput,
   type JobValidation,
+  type LocationCheckResult,
   type RetentionPlan,
   type RetentionPreview,
   type Server,
@@ -85,6 +87,8 @@ interface JobFormState {
   parallel_jobs: string;
   oracle_remap_schema: string;
   oracle_remap_tablespace: string;
+  oracle_directory: string;
+  oracle_file_prefix: string;
   schedule_cron: string;
   timezone: string;
   storage_target: string;
@@ -118,6 +122,8 @@ function emptyJob(servers: Server[], destinations: Destination[]): JobFormState 
     parallel_jobs: "1",
     oracle_remap_schema: "",
     oracle_remap_tablespace: "",
+    oracle_directory: pick?.engine === "oracle" ? "DATA_PUMP_DIR" : "",
+    oracle_file_prefix: "",
     schedule_cron: "0 2 * * *",
     timezone: "Asia/Tehran",
     storage_target: destinations.find((row) => row.kind === "local")?.path ?? "",
@@ -151,6 +157,8 @@ function jobFormState(row: Job): JobFormState {
     parallel_jobs: String(row.parallel_jobs),
     oracle_remap_schema: row.oracle_remap_schema ?? "",
     oracle_remap_tablespace: row.oracle_remap_tablespace ?? "",
+    oracle_directory: row.oracle_directory ?? "",
+    oracle_file_prefix: row.oracle_file_prefix ?? "",
     schedule_cron: row.schedule_cron,
     timezone: row.timezone,
     storage_target: row.storage_target,
@@ -185,6 +193,8 @@ function toJobInput(form: JobFormState): JobInput {
     parallel_jobs: Number(form.parallel_jobs) || 1,
     oracle_remap_schema: form.oracle_remap_schema.trim() || null,
     oracle_remap_tablespace: form.oracle_remap_tablespace.trim() || null,
+    oracle_directory: form.oracle_directory.trim().toUpperCase() || null,
+    oracle_file_prefix: form.oracle_file_prefix.trim() || null,
     schedule_cron: form.schedule_cron.trim(),
     timezone: form.timezone.trim(),
     storage_target: form.storage_target.trim(),
@@ -369,6 +379,8 @@ function JobEditor({
   const [kinds, setKinds] = useState<BackupKind[]>([]);
   const [validation, setValidation] = useState<JobValidation | null>(null);
   const [plan, setPlan] = useState<RetentionPlan | null>(null);
+  const [location, setLocation] = useState<LocationCheckResult | null>(null);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     setForm(row ? jobFormState(row) : emptyJob(servers, destinations));
@@ -420,6 +432,23 @@ function JobEditor({
   const set = <K extends keyof JobFormState>(key: K, value: JobFormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
 
+  const runLocationCheck = async () => {
+    setChecking(true);
+    setLocation(null);
+    try {
+      const result = await checkJobLocation({
+        server_id: Number(form.server_id),
+        directory: form.oracle_directory.trim(),
+        prefix: form.oracle_file_prefix.trim(),
+      });
+      setLocation(result);
+    } catch (failure) {
+      setLocation({ ok: false, message: messageOf(failure), path: "", free_bytes: null });
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const kind = kinds.find((item) => item.key === form.backup_kind);
   const reviewed = editor.mode === "new" && step === STEPS.length - 1;
 
@@ -458,7 +487,13 @@ function JobEditor({
             <input value={form.name} onChange={(event) => set("name", event.target.value)} />
           </Field>
           <Field label="Server" error={field("server_id")}>
-            <select value={form.server_id} onChange={(event) => set("server_id", event.target.value)}>
+            <select
+              value={form.server_id}
+              onChange={(event) => {
+                set("server_id", event.target.value);
+                setLocation(null);
+              }}
+            >
               {servers.map((server) => (
                 <option key={server.id} value={server.id}>
                   {server.name} · {server.engine} {server.version}
@@ -481,6 +516,63 @@ function JobEditor({
           <Field label="Database" hint="From the selected server." wide>
             <input className="mono" value={selectedServer?.database ?? ""} readOnly />
           </Field>
+          {(engine === "oracle" || engine === "postgresql") && (
+            <div className="field wide">
+              <p className="row-meta">
+                <strong>Backup location on the target server</strong>
+              </p>
+            </div>
+          )}
+          {engine === "oracle" && (
+            <>
+              <Field
+                label="Oracle DIRECTORY object"
+                hint="Required. The Oracle DIRECTORY that holds the dump files for this job."
+                error={field("oracle_directory")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_directory}
+                  onChange={(event) => set("oracle_directory", event.target.value)}
+                />
+              </Field>
+              <Field
+                label="File-name prefix"
+                hint="Optional. A short prefix before the timestamp, for example nightly."
+                error={field("oracle_file_prefix")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_file_prefix}
+                  onChange={(event) => set("oracle_file_prefix", event.target.value)}
+                />
+              </Field>
+              <div className="field wide">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={checking || !form.server_id}
+                  onClick={() => void runLocationCheck()}
+                >
+                  {checking ? "Checking…" : "Check location"}
+                </button>
+                {location && (
+                  <p className={location.ok ? "probe ok" : "probe bad"}>
+                    <span className="dot" />
+                    <span>{location.message}</span>
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+          {engine === "postgresql" && (
+            <div className="field wide">
+              <p className="panel-hint">
+                PostgreSQL streams the dump to DBMON storage. No path is needed on the
+                database server.
+              </p>
+            </div>
+          )}
         </div>
       );
     }

@@ -46,6 +46,8 @@ def job_to_domain(row: BackupJob) -> BackupJobSpec:
         enabled=row.enabled,
         oracle_remap_schema=row.oracle_remap_schema,
         oracle_remap_tablespace=row.oracle_remap_tablespace,
+        oracle_directory=row.oracle_directory,
+        oracle_file_prefix=row.oracle_file_prefix,
     )
 
 

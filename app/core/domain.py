@@ -70,6 +70,8 @@ class BackupJobSpec:
     enabled: bool = True
     oracle_remap_schema: str | None = None
     oracle_remap_tablespace: str | None = None
+    oracle_directory: str | None = None
+    oracle_file_prefix: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +82,8 @@ class BackupOptions:
     schema_only: bool = False
     dump_format: str = "custom"
     parallel_jobs: int = 1
+    target_directory: str = ""
+    target_prefix: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -28,6 +28,7 @@ from pathlib import Path
 from app.adapters.base import (
     Capabilities,
     EngineAdapter,
+    LocationReport,
     ProgressCallback,
     RestoreOutcome,
 )
@@ -67,6 +68,14 @@ from app.adapters.oracle_fingerprint import (
     parse_tables,
     table_sql,
     tables_sql,
+)
+from app.adapters.oracle_location import (
+    directory_sql,
+    filesystem_report,
+    granted_privileges,
+    missing_privileges,
+    normalize_name,
+    privilege_sql,
 )
 from app.adapters.process import CommandRunner
 from app.core.domain import (
@@ -254,7 +263,96 @@ class OracleAdapter(EngineAdapter):
             raise OracleClientMissing(name, variable, self._version)
         return path
 
-    # -- backup ------------------------------------------------------------
+    # -- backup location ---------------------------------------------------
+
+    def check_location(
+        self,
+        server: DatabaseServer,
+        credential: DatabaseCredential,
+        directory: str = "",
+    ) -> LocationReport:
+        """Check the DIRECTORY object, its privileges and its OS path."""
+        name, problem = normalize_name(directory or self._config.directory_object)
+        if problem:
+            return LocationReport(ok=False, message=problem)
+        try:
+            with self._session(server, credential) as session:
+                rows = session.query(directory_sql(name))
+                if not rows:
+                    return LocationReport(
+                        ok=False,
+                        message=(
+                            f"The directory {name} does not exist for this account, so "
+                            "create it with CREATE DIRECTORY or pick another one."
+                        ),
+                    )
+                path = str(rows[0][0] or "").strip()
+                granted = granted_privileges(
+                    session.query(privilege_sql("user_tab_privs", name))
+                )
+                granted |= granted_privileges(
+                    session.query(privilege_sql("role_tab_privs", name))
+                )
+        except OracleDriverMissing as exc:
+            return LocationReport(ok=False, message=str(exc))
+        except (DbmonError, OSError) as exc:
+            detail = " ".join(str(exc).split())[:200]
+            return LocationReport(
+                ok=False,
+                message=(
+                    "DBMON cannot read the Oracle directory list, so check the "
+                    f"account and its SELECT_CATALOG_ROLE: {detail}"
+                ),
+            )
+        missing = missing_privileges(granted)
+        if missing:
+            grants = ", ".join(
+                f"GRANT {item} ON DIRECTORY {name} TO {credential.username.upper()}"
+                for item in missing
+            )
+            return LocationReport(
+                ok=False,
+                path=path,
+                message=(
+                    f"The account has no {' and no '.join(missing)} on directory "
+                    f"{name}, so run {grants}."
+                ),
+            )
+        return filesystem_report(name, path)
+
+    def _resolve_directory(
+        self,
+        server: DatabaseServer,
+        credential: DatabaseCredential,
+        directory: str,
+    ) -> tuple[str, Path]:
+        """Return the DIRECTORY name and its local path for one dump."""
+        name, problem = normalize_name(directory or self._config.directory_object)
+        if problem:
+            raise DbmonError(problem)
+        path = ""
+        try:
+            with self._session(server, credential) as session:
+                rows = session.query(directory_sql(name))
+            if rows:
+                path = str(rows[0][0] or "").strip()
+        except (DbmonError, OSError):
+            path = ""
+        raw = path or self._config.dump_path
+        if not raw:
+            raise DbmonError(
+                f"The directory {name} has no OS path that DBMON can read and "
+                "DBMON_ORACLE_DUMP_PATH is not set, so set the directory path in "
+                "Oracle or set DBMON_ORACLE_DUMP_PATH as a default."
+            )
+        folder = Path(raw)
+        if not folder.is_dir():
+            raise DbmonError(
+                f"The directory {name} points to {raw}, but this path is not a "
+                "directory on the DBMON host, so mount it here or point the "
+                "directory at a shared path."
+            )
+        return name, folder
 
     def _dump_path(self) -> Path:
         raw = self._config.dump_path
@@ -295,12 +393,15 @@ class OracleAdapter(EngineAdapter):
     ) -> BackupArtifact:
         family = self._require_write()
         client = self._client("expdp", "DBMON_ORACLE_EXPDP_PATH_{suffix}")
-        dump_path = self._dump_path()
         self._guard_account(server, credential)
+        directory_object, dump_path = self._resolve_directory(
+            server, credential, options.target_directory
+        )
         workdir.mkdir(parents=True, exist_ok=True)
         started = datetime.now(UTC)
         stamp = started.strftime("%Y%m%dT%H%M%S")
-        prefix = f"dbmon_{_safe_name(server.database)}_{stamp}"
+        base = _safe_name(options.target_prefix or server.database, 32)
+        prefix = f"dbmon_{base}_{stamp}"
         parallel = max(1, options.parallel_jobs)
         dump_files, log_name = dump_names(prefix, parallel=parallel, data_pump=True)
         plan = DumpPlan(
@@ -309,7 +410,7 @@ class OracleAdapter(EngineAdapter):
             prefix=prefix,
             dump_files=dump_files,
             log_file=log_name,
-            directory_object=self._config.directory_object,
+            directory_object=directory_object,
             dump_path=dump_path,
             content="METADATA_ONLY" if options.schema_only else "ALL",
             parallel=parallel,
@@ -365,7 +466,7 @@ class OracleAdapter(EngineAdapter):
         details: dict[str, object] = {
             "client": Path(client).name,
             "family": family.family,
-            "directory": self._config.directory_object,
+            "directory": directory_object,
             "exit_code": result.exit_code,
             "master_table": master_table(combined),
             "parallel": parallel,

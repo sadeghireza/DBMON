@@ -105,6 +105,8 @@ class BackupJob(SQLModel, table=True):
     tags: str = Field(default="")
     oracle_remap_schema: str | None = Field(default=None)
     oracle_remap_tablespace: str | None = Field(default=None)
+    oracle_directory: str | None = Field(default=None)
+    oracle_file_prefix: str | None = Field(default=None)
     enabled: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
 

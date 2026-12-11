@@ -139,6 +139,21 @@ def run_backup(
             schema_only=job.schema_only,
             dump_format=job.dump_format,
             parallel_jobs=job.parallel_jobs,
+            target_directory=job.oracle_directory or "",
+            target_prefix=job.oracle_file_prefix or "",
+        )
+        try:
+            location = adapter.check_location(
+                server, credential, options.target_directory
+            )
+        except (DbmonError, OSError, NotImplementedError) as exc:
+            return _failed(started, " ".join(str(exc).split())[:500])
+        if not location.ok:
+            log_line(log_path, f"location check failed: {location.message}")
+            return _failed(started, location.message)
+        log_line(
+            log_path,
+            f"location ok path={location.path or '-'} free_bytes={location.free_bytes or 0}",
         )
         custom = getattr(adapter, "backup_with_options", None)
         if callable(custom) and (
@@ -146,6 +161,8 @@ def run_backup(
             or options.schema_only
             or options.dump_format != "custom"
             or options.parallel_jobs > 1
+            or options.target_directory
+            or options.target_prefix
         ):
             artifact = custom(
                 server, credential, workdir, options=options, progress=callback

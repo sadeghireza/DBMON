@@ -124,6 +124,7 @@ def test_an_oracle_job_validates_and_saves(client) -> None:
         "timezone": "UTC",
         "storage_target": str(jobs_dir),
         "parallel_jobs": 2,
+        "oracle_directory": "DATA_PUMP_DIR",
         "oracle_remap_schema": "DBMON_RESTORE",
         "oracle_remap_tablespace": "USERS:TESTDATA",
     }
