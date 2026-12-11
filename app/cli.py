@@ -129,6 +129,10 @@ def build_parser() -> argparse.ArgumentParser:
     scheduler_run.add_argument("--owner", help="Lock owner label")
     scheduler_run.add_argument("--database-url")
 
+    push = sub.add_parser("push", help="Web Push keys for the phone app")
+    push_sub = push.add_subparsers(dest="push_command", required=True)
+    push_sub.add_parser("keys", help="Print one new VAPID key pair for the env file")
+
     agent = sub.add_parser("agent", help="Run the outbound-only backup agent")
     agent_sub = agent.add_subparsers(dest="agent_command", required=True)
     agent_run = agent_sub.add_parser("run", help="Pair if needed, then poll for jobs")
@@ -534,6 +538,17 @@ def rotate_secret_values(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def push_keys() -> int:
+    """Print one new VAPID key pair. Put the values in the env file."""
+    from app.services.push import generate_vapid_keys
+
+    public, private = generate_vapid_keys()
+    print("DBMON_VAPID_PUBLIC_KEY=" + public)
+    print("DBMON_VAPID_PRIVATE_KEY=" + private)
+    print("Keep the private key in /etc/dbmon/dbmon.env. Never commit it.")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -549,6 +564,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return admin_totp(args, settings)
         if args.command == "secrets" and args.secrets_command == "rotate":
             return rotate_secret_values(args, settings)
+        if args.command == "push" and args.push_command == "keys":
+            return push_keys()
         if args.command == "retention" and args.retention_command == "apply":
             return apply_retention_job(args, settings)
         if args.command == "restore-test":

@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     s3_secret_access_key: SecretStr = SecretStr("")
     require_totp: bool = False
     trusted_proxy: bool = False
+    vapid_public_key: str = ""
+    vapid_private_key: SecretStr = SecretStr("")
+    vapid_subject: str = "mailto:admin@localhost"
 
 
 MIN_SECRET_KEY_LENGTH = 32

@@ -3,6 +3,7 @@ import {
   ApiError,
   createDestination,
   fetchEmail,
+  fetchPush,
   fetchSms,
   fetchTelegram,
   fetchWebhook,
@@ -11,6 +12,7 @@ import {
   saveTelegram,
   saveWebhook,
   testEmail,
+  testPush,
   testTelegram,
   testWebhook,
   createServer,
@@ -29,6 +31,7 @@ import {
   type Server,
   type ServerInput,
   type EmailStatus,
+  type PushStatus,
   type SmsStatus,
   type TelegramStatus,
   type TestResult,
@@ -1013,10 +1016,77 @@ export function AlertsTab() {
           </div>
         </form>
       </section>
+      <PushAlerts />
       <EmailAlerts />
       <WebhookAlerts />
       <SmsAlerts />
     </div>
+  );
+}
+
+function PushAlerts() {
+  const [status, setStatus] = useState<PushStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = () => {
+    fetchPush()
+      .then(setStatus)
+      .catch((reason: unknown) => setError(messageOf(reason)));
+  };
+
+  useEffect(load, []);
+
+  const sendTest = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await testPush();
+      if (result.ok) {
+        setNotice(result.message);
+      } else {
+        setError(result.message);
+      }
+      load();
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h3>Phone notifications</h3>
+        <StatePill
+          ok={Boolean(status?.configured)}
+          label={status?.configured ? "configured" : "not configured"}
+        />
+      </div>
+      <p className="panel-hint">
+        Web Push sends each alert to the phones that opened /m/ and allowed notifications. The
+        keys stay in the environment file and are never shown here.
+      </p>
+      {error && <p className="error">{error}</p>}
+      {notice && <p className="notice">{notice}</p>}
+      <p className="panel-hint">
+        Subscribed phones: {status ? status.subscriptions : "—"}. A phone that fails three
+        deliveries is disabled.
+      </p>
+      <div className="editor-actions">
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy || !status?.configured || status.subscriptions === 0}
+          onClick={() => void sendTest()}
+        >
+          Send test notification
+        </button>
+      </div>
+    </section>
   );
 }
 

@@ -35,6 +35,7 @@ class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=500)
     totp_code: str | None = Field(default=None, max_length=10)
+    device_name: str | None = Field(default=None, max_length=80)
 
 
 class LoginResponse(BaseModel):
@@ -159,11 +160,18 @@ def login(
         new_value="started",
         actor=AuditActor(user_id=admin.id, username=admin.username, client_ip=ip),
     )
+    # The phone app marks its login with a header. Such a session is read-only.
+    mobile = request.headers.get("x-dbmon-client", "").strip().lower() == "mobile"
+    agent = request.headers.get("user-agent", "")
+    device = (payload.device_name or "").strip()
+    if device:
+        agent = f"{device} · {agent}"
     token, row = create_session(
         session,
         admin,
         ip=ip,
-        user_agent=request.headers.get("user-agent", ""),
+        user_agent=agent,
+        mobile=mobile,
         now=datetime.now(UTC),
     )
     _set_cookie(response, token, request)

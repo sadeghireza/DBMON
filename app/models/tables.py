@@ -205,6 +205,7 @@ class AuthSession(SQLModel, table=True):
     revoked_at: datetime | None = Field(default=None)
     ip: str = Field(default="")
     user_agent: str = Field(default="")
+    mobile: bool = Field(default=False)
 
 
 class TelegramSetting(SQLModel, table=True):
@@ -328,6 +329,24 @@ class AuditLog(SQLModel, table=True):
     field_name: str = Field(default="")
     old_value: str | None = None
     new_value: str | None = None
+
+
+class PushSubscription(SQLModel, table=True):
+    """One phone that asked for Web Push alerts."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="admin_users.id", index=True)
+    device: str = Field(default="")
+    endpoint: str = Field(index=True, unique=True)
+    p256dh: str
+    auth: str
+    kinds: str = Field(default="")
+    failures: int = Field(default=0)
+    disabled: bool = Field(default=False, index=True)
+    last_success_at: datetime | None = None
+    created_at: datetime = Field(default_factory=utcnow)
 
 
 class AuditEvent(SQLModel, table=True):

@@ -57,6 +57,14 @@ PUBLIC_PATHS = frozenset(
     }
 )
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# A session started by the phone app may write only these paths. They touch
+# the phone's own push row or end the session, never stored data.
+MOBILE_WRITE_ALLOWED = frozenset(
+    {"/api/auth/logout", "/m/api/push/subscribe", "/m/api/push/unsubscribe"}
+)
+MOBILE_READ_PREFIXES = ("/m/api",)
+MOBILE_READ_PATHS = frozenset({"/api/auth/session", "/api/health"})
+READ_ONLY_DETAIL = "This session is read-only. Use the desktop panel to make changes."
 CSP = (
     "default-src 'self'; "
     "script-src 'self'; "
@@ -103,7 +111,8 @@ class AuthGuardMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
-        if not path.startswith("/api") or path in PUBLIC_PATHS:
+        protected = path.startswith("/api") or path.startswith("/m/api")
+        if not protected or path in PUBLIC_PATHS:
             return await call_next(request)
 
         token = request.cookies.get(COOKIE_NAME, "")
@@ -118,6 +127,14 @@ class AuthGuardMiddleware(BaseHTTPMiddleware):
             admin = db.get(AdminUser, row.admin_id)
             if admin is None:
                 return refuse(db, request, 401, "Login required.")
+            if row.mobile:
+                if request.method not in SAFE_METHODS:
+                    if path not in MOBILE_WRITE_ALLOWED:
+                        return refuse(db, request, 403, READ_ONLY_DETAIL, admin.username)
+                elif path not in MOBILE_READ_PATHS and not path.startswith(
+                    MOBILE_READ_PREFIXES
+                ):
+                    return refuse(db, request, 403, READ_ONLY_DETAIL, admin.username)
             if request.method not in SAFE_METHODS:
                 provided = request.headers.get("x-csrf-token")
                 if not csrf_matches(row.csrf_token, provided):
@@ -154,6 +171,8 @@ class AuthGuardMiddleware(BaseHTTPMiddleware):
 __all__ = [
     "COOKIE_NAME",
     "CSP",
+    "MOBILE_WRITE_ALLOWED",
+    "READ_ONLY_DETAIL",
     "AuthGuardMiddleware",
     "SecurityHeadersMiddleware",
     "add_security_headers",

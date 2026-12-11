@@ -582,6 +582,14 @@ export const saveWebhook = (input: WebhookInput) =>
 export const testWebhook = () =>
   request<TestResult>("/api/settings/webhook/test", { method: "POST" });
 export const fetchSms = () => request<SmsStatus>("/api/settings/sms");
+export interface PushStatus {
+  configured: boolean;
+  subscriptions: number;
+  public_key: string;
+}
+export const fetchPush = () => request<PushStatus>("/api/settings/push");
+export const testPush = () =>
+  request<TestResult>("/api/settings/push/test", { method: "POST" });
 export const saveSms = (input: SmsInput) =>
   request<SmsStatus>("/api/settings/sms", { method: "PUT", body: body(input) });
 

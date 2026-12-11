@@ -198,6 +198,25 @@ Settings live in the panel under **Settings**:
 - **Runs**: status of every run, with **Check copies** for the local copy,
   the manifest and the remote copy.
 
+## Phone app
+
+The API serves a small read-only app at `/m/`. Open `https://<host>/m/` on a
+phone, sign in with the same account, and use **Add to Home Screen**.
+
+- Screens: Overview, Jobs, one job with its recent runs, and Alerts.
+- A session that starts from the phone app is read-only. The API refuses every
+  write from that session and writes a refused row in the audit log.
+- Alerts arrive live over Server-Sent Events at `/m/api/events`. The app falls
+  back to polling every 30 seconds when the stream drops.
+- Web Push works when the app is closed. Set `DBMON_VAPID_PUBLIC_KEY` and
+  `DBMON_VAPID_PRIVATE_KEY` (make them with `dbmon push keys`), then press
+  **Enable notifications** on the phone. Sliders in the panel under
+  **Settings → Phone notifications** send a test notification. A phone that
+  fails three deliveries is disabled.
+
+`npm run build` builds the panel and the phone app from the same tree. Vite
+writes the phone app to `web/dist/m/`, and the API serves it at `/m/`.
+
 ## Tests
 
 ```bash

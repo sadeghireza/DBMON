@@ -18,6 +18,7 @@ from sqlmodel import Session, select
 from app.models import AlertDelivery, BackupJob, BackupRun, EmailSetting, WebhookSetting
 from app.services.email_alert import load_config as load_email_config
 from app.services.email_alert import send_email
+from app.services.push import deliver_push
 from app.services.sms_alert import SmsProvider, provider_for
 from app.services.sms_alert import load_config as load_sms_config
 from app.services.telegram import load_config as load_telegram_config
@@ -249,6 +250,16 @@ def deliver(
         )
         session.commit()
         sent.append(channel.name)
+    try:
+        if deliver_push(session, event):
+            sent.append("push")
+    except Exception as exc:  # noqa: BLE001 - push must not block the other channels
+        logger.warning(
+            "push delivery failed kind=%s run=%s error=%s",
+            event.kind,
+            event.run_id,
+            type(exc).__name__,
+        )
     return sent
 
 

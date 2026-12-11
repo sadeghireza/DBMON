@@ -82,6 +82,7 @@ def create_session(
     *,
     ip: str = "",
     user_agent: str = "",
+    mobile: bool = False,
     now: datetime | None = None,
 ) -> tuple[str, AuthSession]:
     """Create a session and return the raw token once."""
@@ -97,6 +98,7 @@ def create_session(
         idle_expires_at=moment + timedelta(minutes=IDLE_MINUTES),
         ip=ip,
         user_agent=user_agent[:300],
+        mobile=mobile,
     )
     session.add(row)
     session.commit()

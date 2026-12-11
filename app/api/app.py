@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import Engine
 
 from app import __version__
@@ -18,7 +21,9 @@ from app.api.routers import (
     destinations,
     health,
     jobs,
+    mobile,
     notifications,
+    push_settings,
     runs,
     servers,
     stats,
@@ -26,7 +31,17 @@ from app.api.routers import (
 from app.api.security import AuthGuardMiddleware, SecurityHeadersMiddleware
 from app.config import Settings, field_key, get_settings
 from app.db import create_db_engine, create_tables
+from app.services.push import push_config_from_settings, set_runtime_push
 from app.services.secrets import set_runtime_cipher
+
+WEB_ROOT = Path(__file__).resolve().parents[2] / "web"
+MOBILE_PUBLIC = WEB_ROOT / "public" / "m"
+MOBILE_BUILD = WEB_ROOT / "dist" / "m"
+PWA_FILES = {
+    "manifest.webmanifest": "application/manifest+json",
+    "sw.js": "text/javascript",
+}
+ICONS = {"icon-192.png", "icon-512.png", "apple-touch-icon.png"}
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
@@ -38,6 +53,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     async def lifespan(app: FastAPI):
         key, key_id = field_key(config)
         set_runtime_cipher(key, key_id)
+        set_runtime_push(push_config_from_settings(config))
         create_tables(db_engine)
         app.state.engine = db_engine
         yield
@@ -65,6 +81,29 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(audit.router)
     app.include_router(agents.router)
     app.include_router(agent_api.router)
+    app.include_router(mobile.router)
+    app.include_router(push_settings.router)
+
+    @app.get("/m/manifest.webmanifest", include_in_schema=False)
+    def mobile_manifest() -> FileResponse:
+        return FileResponse(MOBILE_PUBLIC / "manifest.webmanifest")
+
+    @app.get("/m/sw.js", include_in_schema=False)
+    def mobile_service_worker() -> FileResponse:
+        return FileResponse(
+            MOBILE_PUBLIC / "sw.js",
+            media_type="text/javascript",
+            headers={"Service-Worker-Allowed": "/m/", "Cache-Control": "no-cache"},
+        )
+
+    @app.get("/m/icons/{name}", include_in_schema=False)
+    def mobile_icon(name: str) -> FileResponse:
+        if name not in ICONS:
+            raise HTTPException(status_code=404, detail="Not found.")
+        return FileResponse(MOBILE_PUBLIC / "icons" / name, media_type="image/png")
+
+    # The phone app is built by the same Vite build into web/dist/m.
+    app.mount("/m", StaticFiles(directory=MOBILE_BUILD, html=True, check_dir=False), name="m")
     return app
 
 
