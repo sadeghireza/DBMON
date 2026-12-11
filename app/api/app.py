@@ -22,6 +22,7 @@ from app.api.routers import (
     health,
     jobs,
     mobile,
+    mysql_support,
     notifications,
     oracle_support,
     push_settings,
@@ -87,6 +88,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(push_settings.router)
     app.include_router(oracle_support.router)
     app.include_router(sqlserver_support.router)
+    app.include_router(mysql_support.router)
 
     @app.get("/m/manifest.webmanifest", include_in_schema=False)
     def mobile_manifest() -> FileResponse:

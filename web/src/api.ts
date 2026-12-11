@@ -47,6 +47,16 @@ export interface SqlServerCompatibilityRow {
   backup_kinds: string[];
 }
 
+export interface MysqlCompatibilityRow {
+  family: string;
+  label: string;
+  support: string;
+  client: string;
+  min_privileges: string[];
+  not_supported: string[];
+  backup_kinds: string[];
+}
+
 export type ServerInput = Omit<
   Server,
   | "id"
@@ -158,6 +168,7 @@ export interface BackupKind {
   description: string;
   requires_full: boolean;
   implemented: boolean;
+  refused_reason?: string;
 }
 
 export interface ValidationCheck {
@@ -666,6 +677,9 @@ export const fetchOracleCompatibility = () =>
 
 export const fetchSqlServerCompatibility = () =>
   request<SqlServerCompatibilityRow[]>("/api/sqlserver/compatibility");
+
+export const fetchMysqlCompatibility = () =>
+  request<MysqlCompatibilityRow[]>("/api/mysql/compatibility");
 
 export const createDestination = (input: DestinationInput) =>
   request<Destination>("/api/destinations", { method: "POST", body: body(input) });

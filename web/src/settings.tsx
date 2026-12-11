@@ -223,11 +223,25 @@ function ServerEditor({
                 if (form.version === "16" || form.version === "19c") set("version", "2022");
                 if (form.port === "5432" || form.port === "1521") set("port", "1433");
               }
+              if (next === "mysql") {
+                if (form.version === "16" || form.version === "2022" || form.version === "19c") {
+                  set("version", "8.0");
+                }
+                if (form.port !== "3306") set("port", "3306");
+              }
+              if (next === "mariadb") {
+                if (form.version === "16" || form.version === "2022" || form.version === "19c") {
+                  set("version", "10.11");
+                }
+                if (form.port !== "3306") set("port", "3306");
+              }
             }}
           >
             <option value="postgresql">PostgreSQL</option>
             <option value="oracle">Oracle</option>
             <option value="sqlserver">SQL Server</option>
+            <option value="mysql">MySQL</option>
+            <option value="mariadb">MariaDB</option>
           </select>
         </Field>
         <Field
@@ -237,7 +251,11 @@ function ServerEditor({
               ? "Family or release, for example 19c, 21c, 23ai or 19.3.0."
               : form.engine === "sqlserver"
                 ? "Family, for example 2016, 2019 or 2022."
-                : "Major version, for example 16."
+                : form.engine === "mysql"
+                  ? "Family, for example 5.7, 8.0 or 8.4."
+                  : form.engine === "mariadb"
+                    ? "Family, for example 10.11 or 10.x."
+                    : "Major version, for example 16."
           }
           error={errors.version}
         >
@@ -280,7 +298,9 @@ function ServerEditor({
               ? "Optional. Exact expdp path. Else set DBMON_ORACLE_HOME_<version>."
               : form.engine === "sqlserver"
                 ? "Optional. Exact sqlcmd path. Else set DBMON_MSSQL_SQLCMD_PATH."
-                : "Optional. Exact pg_dump path for this version."
+                : form.engine === "mysql" || form.engine === "mariadb"
+                  ? "Optional. Exact mysql path. Else set DBMON_MYSQL_CLIENT_PATH."
+                  : "Optional. Exact pg_dump path for this version."
           }
           error={errors.tool_path}
           wide
@@ -291,7 +311,9 @@ function ServerEditor({
             onChange={(event) => set("tool_path", event.target.value)}
           />
         </Field>
-        {form.engine !== "sqlserver" && (
+        {form.engine !== "sqlserver" &&
+          form.engine !== "mysql" &&
+          form.engine !== "mariadb" && (
           <Field label="TLS mode" hint="Optional. For example require or verify-full." error={errors.sslmode}>
             <select value={form.sslmode} onChange={(event) => set("sslmode", event.target.value)}>
               <option value="">default</option>

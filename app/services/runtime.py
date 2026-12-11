@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from sqlmodel import Session
 
 from app.adapters.base import EngineAdapter, StorageAdapter
+from app.adapters.mysql import MysqlAdapter
 from app.adapters.oracle import OracleAdapter
 from app.adapters.postgres import PostgresAdapter
 from app.adapters.process import SubprocessCommandRunner
@@ -77,6 +78,25 @@ def build_adapter(server: Server, settings: Settings) -> EngineAdapter:
         if sqlcmd:
             return SqlServerAdapter(runner, sqlcmd, version=server.version, **mssql)
         return SqlServerAdapter.for_version(runner, server.version, **mssql)
+    if server.engine in (Engine.MYSQL.value, Engine.MARIADB.value):
+        mysql = {
+            "command_timeout_seconds": settings.command_timeout_seconds,
+            "min_artifact_bytes": settings.min_artifact_bytes,
+            "min_free_bytes": settings.mysql_min_free_mb * 1024 * 1024,
+        }
+        if server.tool_path:
+            return MysqlAdapter(
+                runner,
+                server.tool_path,
+                dump=settings.mysql_dump_path,
+                binlog=settings.mysql_binlog_path,
+                engine=server.engine,
+                version=server.version,
+                **mysql,
+            )
+        return MysqlAdapter.for_version(
+            runner, server.version, engine=server.engine, **mysql
+        )
     raise DbmonError(f"Unsupported engine: {server.engine}")
 
 

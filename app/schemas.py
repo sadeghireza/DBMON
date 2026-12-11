@@ -55,7 +55,7 @@ class RunRead(SQLModel):
 
 class ServerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    engine: str = Field(pattern="^(postgresql|oracle|sqlserver)$")
+    engine: str = Field(pattern="^(postgresql|oracle|sqlserver|mysql|mariadb)$")
     version: str = Field(min_length=1, max_length=20)
     host: str = Field(min_length=1, max_length=255)
     port: int = Field(ge=1, le=65535)
@@ -70,7 +70,7 @@ class ServerCreate(BaseModel):
 
 class ServerUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    engine: str = Field(pattern="^(postgresql|oracle|sqlserver)$")
+    engine: str = Field(pattern="^(postgresql|oracle|sqlserver|mysql|mariadb)$")
     version: str = Field(min_length=1, max_length=20)
     host: str = Field(min_length=1, max_length=255)
     port: int = Field(ge=1, le=65535)
@@ -250,6 +250,7 @@ class BackupKindRead(BaseModel):
     description: str
     requires_full: bool = False
     implemented: bool = True
+    refused_reason: str = ""
 
 
 class ValidationCheck(BaseModel):

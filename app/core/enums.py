@@ -15,6 +15,8 @@ class Engine(StrEnum):
     POSTGRESQL = "postgresql"
     ORACLE = "oracle"
     SQLSERVER = "sqlserver"
+    MYSQL = "mysql"
+    MARIADB = "mariadb"
 
 
 class RunStatus(StrEnum):

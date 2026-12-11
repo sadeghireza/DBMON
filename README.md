@@ -7,7 +7,8 @@ This repository contains the skeleton, the domain core, the PostgreSQL backup
 path, the Oracle Data Pump path, local storage with SHA-256 manifests, the
 CLI, the API, a time-zone aware scheduler daemon, job locks, catch-up,
 daily/weekly/monthly retention, audit rows, the panel, the phone app and the
-test suite and the SQL Server path. MongoDB is a later piece.
+  test suite, the SQL Server path and the MySQL/MariaDB path. MongoDB is a
+later piece.
 
 ## Features
 
@@ -40,6 +41,12 @@ test suite and the SQL Server path. MongoDB is a later piece.
   `STATS = 10` progress and a `RESTORE VERIFYONLY` result in the run record.
   The job names its backup folder on the server and DBMON checks it first.
   See `docs/SQLSERVER.md`.
+- MySQL 5.7, 8.0, 8.4 and MariaDB 10.x backup through the `mysql` client:
+  a `mysqldump --single-transaction` full dump and a binary log copy that
+  flushes the logs, copies the newest files and records the position, with a
+  scratch restore test. A differential kind is refused because MySQL has none.
+  The dump folder is on the DBMON host and DBMON checks it first. See
+  `docs/MYSQL.md`.
 - SFTP and S3 destinations with the same storage interface.
 
 ## Layout
@@ -248,6 +255,7 @@ optional `DBMON_TEST_PG_VERSION`; otherwise that test skips.
 - [Runbook](docs/RUNBOOK.md)
 - [Oracle support](docs/ORACLE.md)
 - [SQL Server support](docs/SQLSERVER.md)
+- [MySQL and MariaDB support](docs/MYSQL.md)
 - [Adding a database engine](docs/ADDING_AN_ENGINE.md)
 - [Contributing](CONTRIBUTING.md)
 - [ADR 0001: no Django](docs/decisions/0001-no-django.md)

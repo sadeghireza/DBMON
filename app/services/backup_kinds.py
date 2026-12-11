@@ -14,6 +14,7 @@ class BackupKind:
     description: str
     requires_full: bool = False
     implemented: bool = True
+    refused_reason: str = ""
 
 
 POSTGRES_KINDS = (
@@ -117,6 +118,44 @@ SQLSERVER_KINDS = (
 )
 
 
+MYSQL_KINDS = (
+    BackupKind(
+        key="full",
+        label="Full logical dump",
+        description=(
+            "mysqldump with --single-transaction, routines, triggers and events. "
+            "One .sql file that holds the whole database. A full dump starts a "
+            "new chain."
+        ),
+    ),
+    BackupKind(
+        key="differential",
+        label="Differential backup",
+        description=(
+            "MySQL and MariaDB have no differential backup. Use a full dump plus "
+            "the binary log kind for point-in-time recovery."
+        ),
+        requires_full=True,
+        implemented=False,
+        refused_reason=(
+            "MySQL and MariaDB have no differential backup, so DBMON refuses this "
+            "kind. Use a full dump plus the binary log kind for point-in-time "
+            "recovery."
+        ),
+    ),
+    BackupKind(
+        key="transaction_log",
+        label="Binary log (point in time)",
+        description=(
+            "Flushes the binary logs, copies the newest log files into the job "
+            "folder and records the position. Replay them on top of the last full "
+            "dump. Needs log_bin=ON and a full dump as its parent."
+        ),
+        requires_full=True,
+    ),
+)
+
+
 def kinds_for_engine(engine: str) -> tuple[BackupKind, ...]:
     if engine == "postgresql":
         return POSTGRES_KINDS
@@ -124,6 +163,8 @@ def kinds_for_engine(engine: str) -> tuple[BackupKind, ...]:
         return ORACLE_KINDS
     if engine == "sqlserver":
         return SQLSERVER_KINDS
+    if engine in ("mysql", "mariadb"):
+        return MYSQL_KINDS
     return ()
 
 
@@ -134,6 +175,7 @@ def kind_for(engine: str, key: str) -> BackupKind | None:
 __all__ = [
     "BackupKind",
     "ORACLE_KINDS",
+    "MYSQL_KINDS",
     "POSTGRES_KINDS",
     "SQLSERVER_KINDS",
     "kind_for",

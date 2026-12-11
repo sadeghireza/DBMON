@@ -39,6 +39,12 @@ const SQLSERVER_CHAIN_NOTES: Record<string, string> = {
   transaction_log: "Needs a full backup and an unbroken log chain. Do not skip a log backup.",
 };
 
+const MYSQL_CHAIN_NOTES: Record<string, string> = {
+  full: "Starts a new chain. A binary log run replays on top of this dump.",
+  differential: "Not available: MySQL and MariaDB have no differential backup. Use the binary log kind.",
+  transaction_log: "Needs a full dump as its parent and log_bin=ON on the server.",
+};
+
 const STEPS = [
   "Database target",
   "Backup kind",
@@ -522,7 +528,11 @@ function JobEditor({
           <Field label="Database" hint="From the selected server." wide>
             <input className="mono" value={selectedServer?.database ?? ""} readOnly />
           </Field>
-          {(engine === "oracle" || engine === "postgresql" || engine === "sqlserver") && (
+          {(engine === "oracle" ||
+            engine === "postgresql" ||
+            engine === "sqlserver" ||
+            engine === "mysql" ||
+            engine === "mariadb") && (
             <div className="field wide">
               <p className="row-meta">
                 <strong>Backup location on the target server</strong>
@@ -613,6 +623,48 @@ function JobEditor({
               </div>
             </>
           )}
+          {(engine === "mysql" || engine === "mariadb") && (
+            <>
+              <Field
+                label="Dump folder on the DBMON host"
+                hint="Required. mysqldump writes here, for example /var/backups/dbmon."
+                error={field("oracle_directory")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_directory}
+                  onChange={(event) => set("oracle_directory", event.target.value)}
+                />
+              </Field>
+              <Field
+                label="File-name prefix"
+                hint="Optional. A short prefix before the timestamp, for example nightly."
+                error={field("oracle_file_prefix")}
+              >
+                <input
+                  className="mono"
+                  value={form.oracle_file_prefix}
+                  onChange={(event) => set("oracle_file_prefix", event.target.value)}
+                />
+              </Field>
+              <div className="field wide">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={checking || !form.server_id}
+                  onClick={() => void runLocationCheck()}
+                >
+                  {checking ? "Checking…" : "Check location"}
+                </button>
+                {location && (
+                  <p className={location.ok ? "probe ok" : "probe bad"}>
+                    <span className="dot" />
+                    <span>{location.message}</span>
+                  </p>
+                )}
+              </div>
+            </>
+          )}
           {engine === "postgresql" && (
             <div className="field wide">
               <p className="panel-hint">
@@ -651,11 +703,15 @@ function JobEditor({
               >
                 <span className="row-title">
                   <strong>{item.label}</strong>
-                  {!item.implemented && <span className="tag">next piece</span>}
+                  {!item.implemented && (
+                    <span className="tag">{item.refused_reason ? "not available" : "next piece"}</span>
+                  )}
                 </span>
                 <span className="row-sub">{item.description}</span>
                 <span className="row-sub">
                   {(engine === "sqlserver" && SQLSERVER_CHAIN_NOTES[item.key]) ||
+                    ((engine === "mysql" || engine === "mariadb") &&
+                      MYSQL_CHAIN_NOTES[item.key]) ||
                     (item.requires_full
                       ? "Needs a successful full backup."
                       : "Starts a new chain.")}

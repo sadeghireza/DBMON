@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     mssql_sqlcmd_path: str = ""
     mssql_local_root: str = ""
     mssql_min_free_mb: int = 512
+    mysql_client_path: str = ""
+    mysql_dump_path: str = ""
+    mysql_binlog_path: str = ""
+    mysql_min_free_mb: int = 512
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     log_level: str = "INFO"

@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
 from app.adapters.base import NO_LOCATION_MESSAGE
+from app.adapters.mysql_location import normalize_folder as normalize_mysql_folder
 from app.adapters.sqlserver_location import normalize_folder
 from app.adapters.storage.factory import build_storage
 from app.api.deps import get_app_settings, get_session
@@ -212,6 +213,16 @@ def _validate(
             _, problem = normalize_folder(directory)
             if problem:
                 errors["oracle_directory"] = problem
+    elif server is not None and server.engine in ("mysql", "mariadb"):
+        if not directory:
+            errors["oracle_directory"] = (
+                "A MySQL job needs the folder for its dump files, for example "
+                "/var/backups/dbmon."
+            )
+        else:
+            _, problem = normalize_mysql_folder(directory)
+            if problem:
+                errors["oracle_directory"] = problem
     elif directory and server is not None:
         errors["oracle_directory"] = (
             "Only an Oracle or SQL Server job has a backup folder on the server."
@@ -225,7 +236,9 @@ def _validate(
         if kind is None:
             errors["backup_kind"] = "This server engine does not support that backup kind."
         elif not kind.implemented:
-            errors["backup_kind"] = f"{kind.label} is declared but not available yet."
+            errors["backup_kind"] = kind.refused_reason or (
+                f"{kind.label} is declared but not available yet."
+            )
         elif kind.requires_full:
             if payload.parent_job_id is None:
                 errors["parent_job_id"] = "This kind needs a parent full job."
@@ -292,6 +305,7 @@ def list_kinds(engine: str = "postgresql") -> list[BackupKindRead]:
             description=item.description,
             requires_full=item.requires_full,
             implemented=item.implemented,
+            refused_reason=item.refused_reason,
         )
         for item in kinds_for_engine(engine)
     ]

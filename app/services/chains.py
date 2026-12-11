@@ -16,7 +16,7 @@ def chain_problem(session: Session, job: BackupJob) -> str | None:
     engine = server.engine if server else ""
     spec = kind_for(engine, job.backup_kind)
     if spec is not None and not spec.implemented:
-        return f"{spec.label} is declared but not available yet."
+        return spec.refused_reason or f"{spec.label} is declared but not available yet."
     if spec is None:
         return "This backup kind is not supported by the server engine."
     if not spec.requires_full:

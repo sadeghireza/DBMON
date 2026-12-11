@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import {
+  fetchMysqlCompatibility,
   fetchOracleCompatibility,
   fetchSqlServerCompatibility,
+  type MysqlCompatibilityRow,
   type OracleCompatibilityRow,
   type SqlServerCompatibilityRow,
 } from "./api";
@@ -78,9 +80,40 @@ function SqlServerTable({ rows }: { rows: SqlServerCompatibilityRow[] }) {
   );
 }
 
+function MysqlTable({ rows }: { rows: MysqlCompatibilityRow[] }) {
+  return (
+    <ul className="rows">
+      {rows.map((row) => (
+        <li key={row.family} className="row">
+          <div className="row-main">
+            <div className="row-title">
+              <strong>{row.label}</strong>
+              <Pill support={row.support} />
+            </div>
+            <p className="row-meta">
+              <strong>Client tools:</strong> {row.client}
+            </p>
+            <p className="row-meta">
+              <strong>Backup kinds:</strong>{" "}
+              {row.backup_kinds.length > 0 ? row.backup_kinds.join("; ") : "none"}
+            </p>
+            <p className="row-meta">
+              <strong>Least privileges:</strong> {row.min_privileges.join("; ")}
+            </p>
+            <p className="row-meta">
+              <strong>Not supported:</strong> {row.not_supported.join("; ")}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function OracleSupportView() {
   const [oracle, setOracle] = useState<OracleCompatibilityRow[]>([]);
   const [mssql, setMssql] = useState<SqlServerCompatibilityRow[]>([]);
+  const [mysql, setMysql] = useState<MysqlCompatibilityRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -89,6 +122,9 @@ export function OracleSupportView() {
       .catch((reason: unknown) => setError(messageOf(reason)));
     fetchSqlServerCompatibility()
       .then(setMssql)
+      .catch((reason: unknown) => setError(messageOf(reason)));
+    fetchMysqlCompatibility()
+      .then(setMysql)
       .catch((reason: unknown) => setError(messageOf(reason)));
   }, []);
 
@@ -125,6 +161,23 @@ export function OracleSupportView() {
           <p className="empty">Loading the compatibility table…</p>
         ) : (
           <SqlServerTable rows={mssql} />
+        )}
+      </section>
+      <section className="panel">
+        <div className="panel-head">
+          <h3>MySQL and MariaDB compatibility</h3>
+          <span className="pill quiet">read-only page</span>
+        </div>
+        <p className="panel-hint">
+          Every MySQL and MariaDB family DBMON knows, the client tools to install, the least
+          privilege set and what is not supported. A full backup is a mysqldump file; a
+          point-in-time backup copies the newest binary logs and records the position. There is no
+          differential backup in MySQL or MariaDB.
+        </p>
+        {mysql.length === 0 && !error ? (
+          <p className="empty">Loading the compatibility table…</p>
+        ) : (
+          <MysqlTable rows={mysql} />
         )}
       </section>
     </div>

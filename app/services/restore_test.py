@@ -168,6 +168,20 @@ def run_restore_test(
             moment=moment,
             sender=sender,
         )
+    if server.engine in (Engine.MYSQL, Engine.MARIADB):
+        return _mysql_test(
+            session=session,
+            run=run,
+            job=job,
+            execution=execution,
+            manifest=manifest,
+            source=source,
+            settings=settings,
+            storage=storage,
+            remote=remote,
+            moment=moment,
+            sender=sender,
+        )
     if server.engine is Engine.SQLSERVER:
         return _sqlserver_test(
             session=session,
@@ -400,6 +414,81 @@ def _sqlserver_test(
     result: RestoreTestResult
     try:
         artifact = storage.get(name, Path(settings.workdir) / "restore-test" / name)
+        target = replace_dataclass(server, database=scratch, is_scratch=True)
+        adapter.restore(artifact, target, credential)
+        restored = adapter.fingerprint(server, credential, database=scratch)
+        problems = compare_fingerprints(source, restored)
+        if problems:
+            result = RestoreTestResult(
+                status="failed",
+                detail=f"{len(problems)} table difference(s)",
+                tables_checked=len(source.tables),
+                problems=tuple(problems),
+            )
+        else:
+            result = RestoreTestResult(
+                status="passed",
+                detail=f"{len(source.tables)} table(s) match in database {scratch}",
+                tables_checked=len(source.tables),
+            )
+    except (DbmonError, OSError) as exc:
+        result = RestoreTestResult(status="failed", detail=f"{type(exc).__name__}: {exc}")
+    finally:
+        ok, note = adapter.drop_scratch_database(server, credential, scratch)
+        if not ok:
+            result = RestoreTestResult(
+                status="failed",
+                detail=(
+                    f"CLEANUP FAILED: the scratch database {scratch} on "
+                    f"{server.name} may still exist. {note}. Drop it by hand before "
+                    "the next run test."
+                ),
+                tables_checked=result.tables_checked,
+                problems=result.problems,
+            )
+    _save(session, run, job, manifest, result, moment, storage, remote, sender)
+    return result
+
+
+def _mysql_test(
+    *,
+    session: Session,
+    run: BackupRun,
+    job: BackupJob,
+    execution: JobExecution,
+    manifest: ArtifactManifest,
+    source: SourceFingerprint,
+    settings,
+    storage: StorageAdapter,
+    remote: StorageAdapter | None,
+    moment: datetime,
+    sender,
+) -> RestoreTestResult:
+    """Restore the newest dump to a scratch database on the same MySQL server."""
+    from dataclasses import replace as replace_dataclass
+
+    adapter = execution.adapter
+    server = execution.server
+    credential = execution.credential
+    if not hasattr(adapter, "restore") or not hasattr(adapter, "drop_scratch_database"):
+        return _refuse(session, run, job, moment, "restore tests need the MySQL adapter")
+    if job.backup_kind == "transaction_log":
+        return _refuse(
+            session,
+            run,
+            job,
+            moment,
+            "a binary log run has no dump to restore, so test the parent full dump "
+            "instead",
+        )
+    scratch = new_scratch_name()
+    result: RestoreTestResult
+    try:
+        artifact = storage.get(
+            Path(run.artifact_path).name if run.artifact_path else "",
+            Path(settings.workdir) / "restore-test"
+            / (Path(run.artifact_path).name if run.artifact_path else "missing"),
+        )
         target = replace_dataclass(server, database=scratch, is_scratch=True)
         adapter.restore(artifact, target, credential)
         restored = adapter.fingerprint(server, credential, database=scratch)
