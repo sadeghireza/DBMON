@@ -46,6 +46,7 @@ TAR_OPTS=(
   --owner=0
   --group=0
   --numeric-owner
+  --mode='u+rwX,go+rX,go-w'
   --exclude='__pycache__'
   --exclude='*.pyc'
   --exclude='.git'
