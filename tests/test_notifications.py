@@ -32,6 +32,7 @@ from app.services.email_alert import (
 )
 from app.services.secrets import SecretCipher
 from app.services.sms_alert import (
+    SmsConfig,
     SmsNotConfigured,
     UnconfiguredSmsProvider,
 )
@@ -271,16 +272,10 @@ def test_the_same_event_is_not_sent_twice_to_a_channel(db) -> None:
 
 def test_sms_has_no_installed_provider(db) -> None:
     with Session(db) as session:
-        save_sms_config(
-            session,
-            provider="",
-            account_id="acct",
-            from_number="100",
-            enabled=True,
-        )
+        save_sms_config(session, driver="", credentials=None, enabled=False)
         assert load_sms_config(session) is None
     with pytest.raises(SmsNotConfigured):
-        UnconfiguredSmsProvider().send(None, "message")  # type: ignore[arg-type]
+        UnconfiguredSmsProvider().send(SmsConfig("unconfigured"), "message")
 
 
 @pytest.fixture
@@ -342,12 +337,11 @@ def test_webhook_secret_is_never_returned(client: TestClient) -> None:
 
 def test_sms_settings_report_not_configured(client: TestClient) -> None:
     saved = client.put(
-        "/api/settings/sms",
-        json={"provider": "", "account_id": "acct", "from_number": "100", "enabled": True},
+        "/api/settings/sms", json={"driver": "", "enabled": False}
     )
     assert saved.status_code == 200
     assert saved.json()["configured"] is False
-    assert saved.json()["account_id"] == "acct"
+    assert saved.json()["enabled"] is False
 
 
 def test_test_buttons_call_the_saved_settings(

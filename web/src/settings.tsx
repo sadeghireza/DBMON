@@ -13,6 +13,7 @@ import {
   saveWebhook,
   testEmail,
   testPush,
+  testSms,
   testTelegram,
   testWebhook,
   createServer,
@@ -1116,8 +1117,8 @@ export function AlertsTab() {
               />
             </Field>
             <Field
-              label="Chat id"
-              hint="For example -1001234567890 for a group. Enter it with a new token."
+              label="Group chat id"
+              hint="For example -1001234567890. Leave empty to keep the stored id."
               wide
             >
               <input
@@ -1527,11 +1528,9 @@ function WebhookAlerts() {
 
 function SmsAlerts() {
   const [status, setStatus] = useState<SmsStatus | null>(null);
-  const [provider, setProvider] = useState("");
-  const [accountId, setAccountId] = useState("");
-  const [fromNumber, setFromNumber] = useState("");
-  const [password, setPassword] = useState("");
-  const [enabled, setEnabled] = useState(true);
+  const [driver, setDriver] = useState("generic_http");
+  const [credentials, setCredentials] = useState("");
+  const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
@@ -1540,9 +1539,7 @@ function SmsAlerts() {
     fetchSms()
       .then((current) => {
         setStatus(current);
-        setProvider(current.provider);
-        setAccountId(current.account_id);
-        setFromNumber(current.from_number);
+        setDriver(current.driver || "generic_http");
         setEnabled(current.enabled);
       })
       .catch((reason: unknown) => setErrors({ form: messageOf(reason) }));
@@ -1552,17 +1549,45 @@ function SmsAlerts() {
     setBusy(true);
     setErrors({});
     setNotice(null);
+    if (credentials.trim()) {
+      try {
+        const parsed = JSON.parse(credentials);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("The credentials must be a JSON object.");
+        }
+      } catch (failure) {
+        setErrors({ credentials: messageOf(failure) });
+        setBusy(false);
+        return;
+      }
+    }
     try {
       const current = await saveSms({
-        provider,
-        account_id: accountId,
-        from_number: fromNumber,
+        driver,
         enabled,
-        ...(password ? { password } : {}),
+        ...(credentials ? { credentials } : {}),
       });
       setStatus(current);
-      setPassword("");
-      setNotice("SMS fields saved. No provider is installed yet.");
+      setCredentials("");
+      setNotice("SMS settings saved. The JSON credentials are never shown again.");
+    } catch (failure) {
+      setErrors(fieldErrorsOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendTest = async () => {
+    setBusy(true);
+    setErrors({});
+    setNotice(null);
+    try {
+      const result = await testSms();
+      if (result.ok) {
+        setNotice(result.message);
+      } else {
+        setErrors({ form: result.message });
+      }
     } catch (failure) {
       setErrors(fieldErrorsOf(failure));
     } finally {
@@ -1574,11 +1599,20 @@ function SmsAlerts() {
     <section className="panel">
       <div className="panel-head">
         <h3>SMS alerts</h3>
-        <StatePill ok={false} label="not configured" />
+        <StatePill
+          ok={Boolean(status?.configured)}
+          label={
+            status?.configured
+              ? status.enabled
+                ? "configured"
+                : "disabled"
+              : "not configured"
+          }
+        />
       </div>
       <p className="panel-hint">
-        The provider interface is ready, but no SMS provider is installed. Messages are not sent
-        until a site adds one.
+        SMS is off by default. The generic HTTP driver needs one JSON object with the panel URL,
+        method, parameters and success check. The object is encrypted and never shown again.
       </p>
       {errors.form && <p className="error">{errors.form}</p>}
       {notice && <p className="notice">{notice}</p>}
@@ -1590,22 +1624,15 @@ function SmsAlerts() {
         }}
       >
         <div className="grid">
-          <Field label="Provider" hint="No provider name is active." error={errors.provider}>
-            <input value={provider} onChange={(event) => setProvider(event.target.value)} />
-          </Field>
-          <Field label="Account id" error={errors.account_id}>
-            <input value={accountId} onChange={(event) => setAccountId(event.target.value)} />
-          </Field>
-          <Field label="From number" error={errors.from_number}>
-            <input value={fromNumber} onChange={(event) => setFromNumber(event.target.value)} />
-          </Field>
-          <Field label="Password or token" hint="Stored encrypted." error={errors.password}>
+          <Field
+            label="Driver"
+            hint="The shipped driver is generic_http. Leave empty to turn SMS off."
+            error={errors.driver}
+          >
             <input
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              placeholder={status?.secret_set ? "•••••••• set" : ""}
-              onChange={(event) => setPassword(event.target.value)}
+              className="mono"
+              value={driver}
+              onChange={(event) => setDriver(event.target.value)}
             />
           </Field>
           <Field label="Enabled">
@@ -1615,10 +1642,36 @@ function SmsAlerts() {
               onChange={(event) => setEnabled(event.target.checked)}
             />
           </Field>
+          <Field
+            label="Credentials (JSON)"
+            hint={
+              status?.secret_set
+                ? "Stored. Leave empty to keep it."
+                : 'For example {"url": "https://sms.example.com/send", "method": "POST", "params": {"message": "{message}"}}'
+            }
+            error={errors.credentials}
+            wide
+          >
+            <textarea
+              className="mono"
+              rows={7}
+              value={credentials}
+              placeholder={status?.secret_set ? "•••••••• set" : ""}
+              onChange={(event) => setCredentials(event.target.value)}
+            />
+          </Field>
         </div>
         <div className="editor-actions">
           <button type="submit" className="primary" disabled={busy}>
-            {busy ? "Saving…" : "Save SMS fields"}
+            {busy ? "Saving…" : "Save SMS"}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy || !status?.configured || !status.enabled}
+            onClick={() => void sendTest()}
+          >
+            Send test message
           </button>
         </div>
       </form>

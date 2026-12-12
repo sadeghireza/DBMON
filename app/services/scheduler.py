@@ -31,7 +31,7 @@ from app.core.enums import RunStatus
 from app.core.schedule import is_due, latest_occurrence
 from app.db import create_db_engine, create_tables, session_factory
 from app.models import BackupJob, JobSchedule
-from app.services.alerts import notify_run_failure
+from app.services.alerts import notify_run_failure, notify_schedule_missed
 from app.services.audit import record_event
 from app.services.backup import BackupOutcome, run_backup
 from app.services.chains import chain_problem
@@ -283,6 +283,9 @@ class SchedulerDaemon:
                     body=f"The scheduled time was {decision.occurrence.isoformat()}.",
                     severity="error",
                 )
+            )
+            notify_schedule_missed(
+                session, job=job, occurred_at=decision.occurrence
             )
             self._save_state(session, job.id, decision.occurrence)
             report.missed.append(job.name)

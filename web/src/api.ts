@@ -462,17 +462,14 @@ export interface WebhookInput {
 export interface SmsStatus {
   configured: boolean;
   enabled: boolean;
+  driver: string;
   provider: string;
-  account_id: string;
-  from_number: string;
   secret_set: boolean;
 }
 
 export interface SmsInput {
-  provider: string;
-  account_id: string;
-  from_number: string;
-  password?: string;
+  driver: string;
+  credentials?: string;
   enabled: boolean;
 }
 
@@ -730,6 +727,8 @@ export const testPush = () =>
   request<TestResult>("/api/settings/push/test", { method: "POST" });
 export const saveSms = (input: SmsInput) =>
   request<SmsStatus>("/api/settings/sms", { method: "PUT", body: body(input) });
+export const testSms = () =>
+  request<TestResult>("/api/settings/sms/test", { method: "POST" });
 
 export const createServer = (input: ServerInput) =>
   request<Server>("/api/servers", { method: "POST", body: body(input) });

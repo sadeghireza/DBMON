@@ -142,6 +142,7 @@ ROUTE_PERMISSIONS: tuple[tuple[str, str, Permission], ...] = (
     ("POST", "/api/settings/webhook/test", Permission.MANAGE_SETTINGS),
     ("GET", "/api/settings/sms", Permission.READ),
     ("PUT", "/api/settings/sms", Permission.MANAGE_SETTINGS),
+    ("POST", "/api/settings/sms/test", Permission.MANAGE_SETTINGS),
     ("GET", "/api/settings/push", Permission.READ),
     ("POST", "/api/settings/push/test", Permission.MANAGE_SETTINGS),
     # users

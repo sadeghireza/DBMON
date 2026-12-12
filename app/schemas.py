@@ -407,19 +407,17 @@ class WebhookUpdate(BaseModel):
 
 class SmsRead(BaseModel):
     configured: bool = False
-    enabled: bool = True
+    enabled: bool = False
+    driver: str = ""
     provider: str = ""
-    account_id: str = ""
-    from_number: str = ""
     secret_set: bool = False
 
 
 class SmsUpdate(BaseModel):
-    provider: str = Field(default="", max_length=100)
-    account_id: str = Field(default="", max_length=200)
-    from_number: str = Field(default="", max_length=50)
-    password: str | None = Field(default=None, max_length=500)
-    enabled: bool = True
+    driver: str = Field(default="", max_length=100)
+    provider: str | None = Field(default=None, max_length=100)
+    credentials: dict[str, object] | str | None = None
+    enabled: bool = False
 
 
 class TelegramRead(BaseModel):

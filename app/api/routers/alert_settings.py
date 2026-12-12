@@ -35,27 +35,35 @@ def write_telegram(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_app_settings),
 ):
-    """Save the bot token and chat id as one encrypted secret."""
+    """Save the bot token and group chat id as one encrypted secret."""
     token = (payload.bot_token or "").strip()
     chat_id = (payload.chat_id or "").strip()
     row = session.get(TelegramSetting, 1)
-    if not token and not (row and row.credential_ref is not None):
+    current = load_config(session)
+    if not token and current is None:
         return field_error(400, "bot_token", "A bot token is required.")
-    if not chat_id and not (row and row.credential_ref is not None):
+    if not chat_id and current is None:
         return field_error(400, "chat_id", "A chat id is required.")
-    if token and not chat_id:
-        return field_error(400, "chat_id", "A chat id is required with a new token.")
     before = model_values(row, ("enabled",)) if row is not None else {}
-    if token:
-        row = save_config(session, token=token, chat_id=chat_id, enabled=payload.enabled)
+    secret_changed = bool(token or chat_id)
+    if secret_changed:
+        try:
+            row = save_config(
+                session,
+                token=token or None,
+                chat_id=chat_id or None,
+                enabled=payload.enabled,
+            )
+        except Exception as exc:  # noqa: BLE001 - show a field error, not a 500
+            return field_error(400, "bot_token", str(exc))
     elif row is not None:
         row.enabled = payload.enabled
         session.add(row)
         session.commit()
     after = model_values(row, ("enabled",)) if row is not None else {}
-    if token:
+    if secret_changed:
         before.update({"bot_token": "set", "chat_id": "set"})
-        after.update({"bot_token": token, "chat_id": chat_id})
+        after.update({"bot_token": "changed", "chat_id": "changed"})
     audit_changes(
         session,
         action="update",

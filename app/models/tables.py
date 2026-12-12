@@ -294,7 +294,7 @@ class SmsSetting(SQLModel, table=True):
     provider: str = Field(default="")
     account_id: str = Field(default="")
     from_number: str = Field(default="")
-    enabled: bool = Field(default=True)
+    enabled: bool = Field(default=False)
     credential_ref: int | None = Field(default=None, foreign_key="secrets.id")
     updated_at: datetime = Field(default_factory=utcnow)
 

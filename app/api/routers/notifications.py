@@ -26,12 +26,14 @@ from app.services.email_alert import (
     save_config as save_email_config,
 )
 from app.services.email_alert import send_test_email
+from app.services.sms_alert import SmsError, provider_for
 from app.services.sms_alert import (
     load_config as load_sms_config,
 )
 from app.services.sms_alert import (
     save_config as save_sms_config,
 )
+from app.services.sms_alert import send_test_message as send_test_sms
 from app.services.webhook_alert import (
     load_config as load_webhook_config,
 )
@@ -47,7 +49,7 @@ router = APIRouter(
 )
 EMAIL_FIELDS = ("host", "port", "username", "from_address", "to_address", "use_tls", "enabled")
 WEBHOOK_FIELDS = ("url", "enabled")
-SMS_FIELDS = ("provider", "account_id", "from_number", "enabled")
+SMS_FIELDS = ("provider", "enabled")
 
 
 def email_read(session: Session) -> EmailRead:
@@ -198,19 +200,19 @@ def test_webhook(session: Session = Depends(get_session)) -> TestResult:
 
 def sms_read(session: Session) -> SmsRead:
     row = session.get(SmsSetting, 1)
+    driver = row.provider if row else ""
     return SmsRead(
         configured=load_sms_config(session) is not None,
-        enabled=bool(row.enabled) if row else True,
-        provider=row.provider if row else "",
-        account_id=row.account_id if row else "",
-        from_number=row.from_number if row else "",
+        enabled=bool(row and row.enabled),
+        driver=driver,
+        provider=driver,
         secret_set=bool(row and row.credential_ref is not None),
     )
 
 
 @router.get("/sms", response_model=SmsRead)
 def read_sms(session: Session = Depends(get_session)) -> SmsRead:
-    """Return SMS fields. The shipped state is not configured."""
+    """Return the SMS driver and status. The JSON blob is never returned."""
     return sms_read(session)
 
 
@@ -221,22 +223,30 @@ def write_sms(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_app_settings),
 ):
-    """Save SMS fields for a provider that the site will add later."""
+    """Save the SMS driver and one encrypted JSON credentials object."""
     row = session.get(SmsSetting, 1)
+    driver = (payload.driver or payload.provider or "").strip()
+    has_secret = bool(row and row.credential_ref is not None)
+    if driver and provider_for(driver) is None:
+        return field_error(400, "driver", "This SMS driver is not installed.")
+    if driver and not has_secret and payload.credentials in (None, ""):
+        return field_error(400, "credentials", "The driver credentials are required.")
     before = model_values(row, SMS_FIELDS) if row is not None else {}
-    save_sms_config(
-        session,
-        provider=payload.provider.strip(),
-        account_id=payload.account_id.strip(),
-        from_number=payload.from_number.strip(),
-        enabled=payload.enabled,
-        password=(payload.password or None),
-    )
+    if has_secret:
+        before["credentials"] = "set"
+    try:
+        save_sms_config(
+            session,
+            driver=driver,
+            credentials=payload.credentials,
+            enabled=payload.enabled,
+        )
+    except SmsError as exc:
+        return field_error(400, "credentials", str(exc))
     current = session.get(SmsSetting, 1)
     after = model_values(current, SMS_FIELDS) if current is not None else {}
-    if payload.password:
-        before["password"] = "set"
-        after["password"] = payload.password
+    if payload.credentials not in (None, ""):
+        after["credentials"] = "changed"
     audit_changes(
         session,
         action="update",
@@ -245,8 +255,15 @@ def write_sms(
         entity_name="sms",
         before=before,
         after=after,
-        secret_fields={"password"},
+        secret_fields={"credentials"},
         actor=actor_from_request(request),
         timezone=settings.local_timezone,
     )
     return sms_read(session)
+
+
+@router.post("/sms/test", response_model=TestResult)
+def test_sms(session: Session = Depends(get_session)) -> TestResult:
+    """Send one test SMS with the saved driver."""
+    ok, message = send_test_sms(session)
+    return TestResult(ok=ok, message=message)

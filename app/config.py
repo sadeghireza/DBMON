@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     field_key: SecretStr = SecretStr("")
     field_key_id: str = ""
     local_timezone: str = "Asia/Tehran"
+    panel_url: str = ""
     storage_root: str = "./backups"
     workdir: str = "./work"
     log_dir: str = "./logs"

@@ -2,24 +2,36 @@
 
 Channels: Telegram, email, webhook and SMS. Each channel records its own
 delivery row, so one failure never blocks the others and the same event is
-not sent twice to the same channel.
+not sent twice to the same channel. A missed schedule uses the same channels
+without a backup run row; the scheduler advances its state once per occurrence.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, select
 
-from app.models import AlertDelivery, BackupJob, BackupRun, EmailSetting, WebhookSetting
+from app.models import (
+    AlertDelivery,
+    BackupJob,
+    BackupRun,
+    EmailSetting,
+    Server,
+    SmsSetting,
+    TelegramSetting,
+    WebhookSetting,
+)
 from app.services.email_alert import load_config as load_email_config
 from app.services.email_alert import send_email
 from app.services.push import deliver_push
-from app.services.sms_alert import SmsProvider, provider_for
+from app.services.sms_alert import SmsDriver, provider_for
 from app.services.sms_alert import load_config as load_sms_config
 from app.services.telegram import load_config as load_telegram_config
 from app.services.telegram import send_message
@@ -31,12 +43,15 @@ logger = logging.getLogger("dbmon.alerts")
 BACKUP_FAILED = "backup_failed"
 RESTORE_TEST_FAILED = "restore_test_failed"
 REMOTE_COPY_MISSING = "remote_copy_missing"
+MISSED_SCHEDULE = "backup_missed"
 
 TITLES = {
     BACKUP_FAILED: "Backup failed",
     RESTORE_TEST_FAILED: "Restore test failed",
     REMOTE_COPY_MISSING: "Remote copy missing",
+    MISSED_SCHEDULE: "Backup missed",
 }
+DEFAULT_PANEL_URL = "http://127.0.0.1:5453"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,10 +64,40 @@ class AlertEvent:
     status: str
     detail: str
     occurred_at: datetime
+    database: str = ""
+    local_time: str = ""
+    link: str = ""
 
     @property
     def title(self) -> str:
         return TITLES.get(self.kind, "DBMON alert")
+
+
+def panel_url() -> str:
+    """Return the public panel base URL used in alert links."""
+    try:
+        from app.config import get_settings
+
+        configured = get_settings().panel_url.strip()
+    except Exception:  # noqa: BLE001 - a missing .env must not block an alert
+        configured = os.environ.get("DBMON_PANEL_URL", "").strip()
+    return (configured or DEFAULT_PANEL_URL).rstrip("/")
+
+
+def _local_time(moment: datetime, timezone: str) -> str:
+    try:
+        zone = ZoneInfo(timezone or "UTC")
+    except Exception:  # noqa: BLE001 - keep the alert on a bad saved timezone
+        zone = UTC
+    utc_moment = moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+    return utc_moment.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
+
+
+def _database_for_job(session: Session, job: BackupJob | None) -> str:
+    if job is None or job.server_id is None:
+        return ""
+    server = session.get(Server, job.server_id)
+    return server.database if server is not None else ""
 
 
 def event_from_run(
@@ -60,9 +105,12 @@ def event_from_run(
     run: BackupRun,
     job: BackupJob | None,
     detail: str,
+    *,
+    database: str = "",
 ) -> AlertEvent:
     """Build one event from a run row."""
     moment = (run.finished_at or run.started_at or datetime.now(UTC)).astimezone(UTC)
+    timezone = job.timezone if job is not None else "UTC"
     return AlertEvent(
         kind=kind,
         run_id=run.id or 0,
@@ -70,18 +118,26 @@ def event_from_run(
         status=run.status,
         detail=detail,
         occurred_at=moment,
+        database=database,
+        local_time=_local_time(moment, timezone),
+        link=f"{panel_url()}/app/",
     )
 
 
 def format_event_text(event: AlertEvent) -> str:
     """Return the plain message body used by Telegram, email and SMS."""
-    return (
-        f"DBMON: {event.title}\n"
-        f"Run: {event.run_id}\n"
-        f"Job: {event.job_name}\n"
-        f"Detail: {event.detail}\n"
-        f"Time: {event.occurred_at.isoformat(timespec='seconds')}"
-    )
+    lines = [
+        f"DBMON: {event.title}",
+        f"Run: {event.run_id}",
+        f"Job: {event.job_name}",
+        f"Database: {event.database or 'unknown'}",
+        f"Status: {event.status}",
+        f"Detail: {event.detail}",
+        f"Time: {event.local_time or event.occurred_at.isoformat(timespec='seconds')}",
+    ]
+    if event.link:
+        lines.append(f"Link: {event.link}")
+    return "\n".join(lines)
 
 
 def alert_text(kind: str, run: BackupRun, job: BackupJob | None, detail: str) -> str:
@@ -95,9 +151,11 @@ def webhook_payload(event: AlertEvent) -> bytes:
         "event": event.kind,
         "run_id": event.run_id,
         "job_name": event.job_name,
+        "database": event.database,
         "status": event.status,
         "detail": event.detail,
-        "time": event.occurred_at.isoformat(timespec="seconds"),
+        "time": event.local_time or event.occurred_at.isoformat(timespec="seconds"),
+        "link": event.link,
     }
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -117,7 +175,8 @@ class TelegramChannel:
         self._sender = sender
 
     def available(self, session: Session) -> bool:
-        return load_telegram_config(session) is not None
+        row = session.get(TelegramSetting, 1)
+        return bool(row and row.enabled) and load_telegram_config(session) is not None
 
     def send(self, session: Session, event: AlertEvent) -> None:
         config = load_telegram_config(session)
@@ -163,28 +222,37 @@ class WebhookChannel:
 class SmsChannel:
     name = "sms"
 
-    def __init__(self, provider: SmsProvider | None = None) -> None:
-        self._provider = provider
+    def __init__(self, driver: SmsDriver | None = None) -> None:
+        self._driver = driver
 
     def available(self, session: Session) -> bool:
+        row = session.get(SmsSetting, 1)
         config = load_sms_config(session)
-        return config is not None and provider_for(config.provider) is not None
+        return (
+            bool(row and row.enabled)
+            and config is not None
+            and provider_for(config.driver) is not None
+        )
 
     def send(self, session: Session, event: AlertEvent) -> None:
         config = load_sms_config(session)
-        provider = provider_for(config.provider) if config is not None else None
-        if config is None or provider is None:
-            raise RuntimeError("SMS is not configured. No provider is installed.")
-        provider.send(config, format_event_text(event))
+        driver = self._driver or (provider_for(config.driver) if config is not None else None)
+        if config is None or driver is None:
+            raise RuntimeError("SMS is not configured or disabled.")
+        driver.send(config, format_event_text(event))
 
 
-def default_channels(*, telegram_sender=send_message) -> list[AlertChannel]:
+def default_channels(
+    *,
+    telegram_sender=send_message,
+    sms_driver: SmsDriver | None = None,
+) -> list[AlertChannel]:
     """Return every channel in one fixed order."""
     return [
         TelegramChannel(telegram_sender),
         EmailChannel(),
         WebhookChannel(),
-        SmsChannel(),
+        SmsChannel(sms_driver),
     ]
 
 
@@ -209,13 +277,24 @@ def deliver(
     session: Session,
     event: AlertEvent,
     channels: list[AlertChannel] | None = None,
+    *,
+    record: bool = True,
 ) -> list[str]:
     """Send one event to every available channel. Return the names sent."""
     sent: list[str] = []
     for channel in channels if channels is not None else default_channels():
-        if not channel.available(session):
+        try:
+            available = channel.available(session)
+        except Exception as exc:  # noqa: BLE001 - one bad setting must not block a job
+            logger.warning(
+                "alert channel unavailable channel=%s error=%s",
+                channel.name,
+                type(exc).__name__,
+            )
+            available = False
+        if not available:
             continue
-        if already_sent(session, event.kind, event.run_id, channel.name):
+        if record and already_sent(session, event.kind, event.run_id, channel.name):
             continue
         try:
             channel.send(session, event)
@@ -227,28 +306,30 @@ def deliver(
                 event.run_id,
                 type(exc).__name__,
             )
+            if record:
+                session.add(
+                    AlertDelivery(
+                        channel=channel.name,
+                        kind=event.kind,
+                        run_id=event.run_id,
+                        detail=event.detail[:300],
+                        status="failed",
+                        error=f"{type(exc).__name__}: {exc}"[:300],
+                    )
+                )
+                session.commit()
+            continue
+        if record:
             session.add(
                 AlertDelivery(
                     channel=channel.name,
                     kind=event.kind,
                     run_id=event.run_id,
                     detail=event.detail[:300],
-                    status="failed",
-                    error=f"{type(exc).__name__}: {exc}"[:300],
+                    status="sent",
                 )
             )
             session.commit()
-            continue
-        session.add(
-            AlertDelivery(
-                channel=channel.name,
-                kind=event.kind,
-                run_id=event.run_id,
-                detail=event.detail[:300],
-                status="sent",
-            )
-        )
-        session.commit()
         sent.append(channel.name)
     try:
         if deliver_push(session, event):
@@ -277,8 +358,42 @@ def send_alert(
         return False
     if already_sent(session, kind, run.id):
         return False
-    event = event_from_run(kind, run, job, detail)
+    event = event_from_run(kind, run, job, detail, database=_database_for_job(session, job))
     return bool(deliver(session, event, default_channels(telegram_sender=sender)))
+
+
+def notify_schedule_missed(
+    session: Session,
+    *,
+    job: BackupJob,
+    occurred_at: datetime,
+    sender=send_message,
+) -> bool:
+    """Send the missed-schedule alert to every configured channel."""
+    timezone = job.timezone or "UTC"
+    event = AlertEvent(
+        kind=MISSED_SCHEDULE,
+        run_id=0,
+        job_name=job.name,
+        status="missed",
+        detail=f"The scheduled time was {occurred_at.isoformat(timespec='seconds')}.",
+        occurred_at=occurred_at,
+        database=_database_for_job(session, job),
+        local_time=_local_time(occurred_at, timezone),
+        link=f"{panel_url()}/app/",
+    )
+    try:
+        return bool(
+            deliver(
+                session,
+                event,
+                default_channels(telegram_sender=sender),
+                record=False,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - a missed alert must not stop the scheduler
+        logger.warning("missed schedule alert failed job=%s error=%s", job.name, type(exc).__name__)
+        return False
 
 
 def notify_run_failure(
@@ -292,9 +407,16 @@ def notify_run_failure(
     """Send the backup alert and, when needed, the remote copy alert."""
     sent = 0
     channels = default_channels(telegram_sender=sender)
+    database = _database_for_job(session, job)
     if run.status in {"failed", "timed_out"}:
         detail = run.error or "the run did not finish"
-        sent += len(deliver(session, event_from_run(BACKUP_FAILED, run, job, detail), channels))
+        sent += len(
+            deliver(
+                session,
+                event_from_run(BACKUP_FAILED, run, job, detail, database=database),
+                channels,
+            )
+        )
     if remote_failed:
         sent += len(
             deliver(
@@ -304,6 +426,7 @@ def notify_run_failure(
                     run,
                     job,
                     "the remote copy was not written or did not verify",
+                    database=database,
                 ),
                 channels,
             )
@@ -313,6 +436,7 @@ def notify_run_failure(
 
 __all__ = [
     "BACKUP_FAILED",
+    "MISSED_SCHEDULE",
     "REMOTE_COPY_MISSING",
     "RESTORE_TEST_FAILED",
     "AlertChannel",
@@ -328,6 +452,8 @@ __all__ = [
     "event_from_run",
     "format_event_text",
     "notify_run_failure",
+    "notify_schedule_missed",
+    "panel_url",
     "send_alert",
     "webhook_payload",
 ]

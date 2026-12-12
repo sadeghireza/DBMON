@@ -104,6 +104,7 @@ The main keys, one line each:
 | `DBMON_FIELD_KEY_ID` | Label stored with each encrypted value. |
 | `DBMON_FIELD_KEY_OLD` | Previous key, used only by `dbmon secrets rotate`. |
 | `DBMON_LOCAL_TIMEZONE` | Time zone for the audit log local time. |
+| `DBMON_PANEL_URL` | Public panel base URL used in alert links, for example `https://dbmon.example.com`. |
 | `DBMON_STORAGE_ROOT` | Default local backup folder. |
 | `DBMON_WORKDIR` | Temporary dump and upload folder. |
 | `DBMON_LOG_DIR` | Log folder. |
@@ -437,7 +438,61 @@ sudo rm -rf /var/lib/dbmon /var/backups/dbmon
 sudo userdel dbmon
 ```
 
-## 13. Offline check
+## 13. Alert channels
+
+The panel sends one message for a failed backup, a failed restore test, a
+missing remote copy and a missed schedule. Each channel records its own
+result, so one broken channel does not stop a backup or the other channels.
+
+**Telegram**
+
+1. Create a bot with BotFather and copy its token.
+2. Add the bot to the group and get the group chat id. A group id starts with
+   `-100`.
+3. Open **Settings**, enter the bot token and group chat id, enable the
+   channel and click **Send test message**.
+
+The token and chat id are encrypted with `DBMON_FIELD_KEY` and are never
+returned by the API. The sender uses `https://api.telegram.org` directly. It
+retries HTTP 429 and 5xx replies with backoff and uses the standard
+`HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables.
+
+**SMS**
+
+SMS is off by default. The shipped `generic_http` driver covers a panel that
+sends one HTTP request. Save one JSON object in **Settings**; the object is
+encrypted as one blob and is never returned. A test message is sent with the
+**Send test message** button.
+
+```json
+{
+  "url": "https://sms.example.com/api/send",
+  "method": "POST",
+  "headers": {"Authorization": "Bearer replace-me"},
+  "params": {
+    "sender": "1000",
+    "receptor": "09120000000",
+    "message": "{message}"
+  },
+  "body_format": "form",
+  "success_json_path": "status",
+  "success_value": "ok"
+}
+```
+
+- `url` is a template and may use `{message}` or any top-level string value.
+- `method` is `GET` or `POST`.
+- `params` values are templates; `{message}` is replaced with the alert text.
+- `body_format` is `form` (default) or `json`.
+- `success_status` checks the HTTP status; `success_json_path` with
+  `success_value` checks one JSON field; `success_contains` checks the body.
+- `timeout` is optional and defaults to 10 seconds.
+
+A site with a different panel API implements `SmsDriver` and registers it in
+`app/services/sms_alert.py`. No panel code changes are needed for a panel that
+fits the generic driver.
+
+## 14. Offline check
 
 The product must work with no internet access:
 
